@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>XDoc Typora2</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
+      <div class="drop-message">拖放文件夹或图片以打开</div>
+    </div>
+    <div id="app" class="app-root">
+      <header class="menu-bar" role="menubar">
+        <div class="menu-group">
+          <button class="menu-item" type="button">文件</button>
+          <button class="menu-item" type="button">编辑</button>
+          <button class="menu-item" type="button">查看</button>
+          <button class="menu-item" type="button">转到</button>
+          <button class="menu-item" type="button">运行</button>
+          <button class="menu-item" type="button">帮助</button>
+        </div>
+        <div class="menu-status" aria-live="polite">XDoc Typora2</div>
+      </header>
+
+      <div class="workspace">
+        <aside class="sidebar" aria-label="资源管理器">
+          <div class="sidebar-header">
+            <div class="sidebar-title">资源管理器</div>
+            <button id="open-folder-btn" class="sidebar-action" type="button">打开文件夹</button>
+          </div>
+          <div id="current-folder" class="current-folder">未选择文件夹</div>
+          <div id="explorer-tree" class="explorer-tree" tabindex="0"></div>
+        </aside>
+
+        <main class="editor-region" role="main">
+          <div class="editor-header">
+            <div id="editor-tabs" class="editor-tabs" role="tablist" aria-label="打开文件"></div>
+            <div class="editor-actions">
+              <button id="refresh-file-btn" type="button" disabled title="重新加载文件">⟳</button>
+            </div>
+          </div>
+
+          <section class="viewer-section" aria-live="polite">
+            <div class="viewer-toolbar">
+              <div class="viewer-info">
+                <span class="viewer-label">当前文件</span>
+                <span id="current-file-label" class="viewer-path">未选择</span>
+              </div>
+              <div id="viewer-tools" class="viewer-tools" hidden>
+                <div
+                  id="markdown-mode-toggle"
+                  class="mode-toggle"
+                  role="tablist"
+                  aria-label="Markdown 模式切换"
+                >
+                  <button
+                    type="button"
+                    class="mode-btn"
+                    data-markdown-mode="preview"
+                    aria-pressed="true"
+                  >
+                    预览模式
+                  </button>
+                  <button
+                    type="button"
+                    class="mode-btn"
+                    data-markdown-mode="edit"
+                    aria-pressed="false"
+                  >
+                    编辑模式
+                  </button>
+                </div>
+                <button id="save-file-btn" class="viewer-action" type="button" title="保存 (Ctrl+S)">
+                  保存
+                </button>
+              </div>
+            </div>
+            <div id="viewer-area" class="viewer-area">
+              <div id="empty-state" class="empty-state">
+                <p>在资源管理器中选择 Markdown 或 SVG 文件以查看内容。</p>
+              </div>
+              <div
+                id="markdown-editor-pane"
+                class="viewer-pane hidden"
+                aria-label="Markdown 编辑器"
+                hidden
+              >
+                <textarea
+                  id="markdown-editor"
+                  spellcheck="false"
+                  aria-label="Markdown 文本编辑器"
+                ></textarea>
+              </div>
+              <div id="markdown-viewer" class="viewer-pane hidden" aria-live="polite"></div>
+              <div id="svg-viewer" class="viewer-pane hidden">
+                <div class="svg-container">
+                  <div class="svg-canvas"></div>
+                </div>
+                <div class="svg-hint">滚轮缩放 · 右键拖拽平移</div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <footer class="status-bar" role="contentinfo">
+        <div id="status-file" class="status-item">未打开文件</div>
+        <div id="status-info" class="status-item">Ready</div>
+        <div id="status-zoom" class="status-item">100%</div>
+      </footer>
+    </div>
+  </body>
+</html>
