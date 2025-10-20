@@ -1,0 +1,47 @@
+.activity-bar {
+  width: 56px;
+  flex-shrink: 0;
+  background: #20232b;
+  border-right: 1px solid #242833;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0.5rem 0.4rem;
+  gap: 0.45rem;
+}
+
+.activity-item {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  color: #9da9c6;
+  background: transparent;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.activity-item .activity-icon {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+.activity-item .activity-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.03em;
+}
+
+.activity-item:hover,
+.activity-item:focus-visible {
+  background: rgba(82, 99, 142, 0.35);
+  color: #dbe5ff;
+  outline: none;
+}
+
+.activity-item.is-active {
+  background: rgba(79, 100, 143, 0.55);
+  color: #ffffff;
+}

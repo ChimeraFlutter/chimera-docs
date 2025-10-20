@@ -1,0 +1,341 @@
+.viewer-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  position: relative;
+}
+
+.viewer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid #252a36;
+  background: #191b23;
+  position: relative;
+  z-index: 2;
+}
+
+.viewer-info {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.82rem;
+}
+
+.viewer-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.viewer-label {
+  color: #8a93a9;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.75rem;
+}
+
+.viewer-path {
+  color: #dbe3ff;
+  word-break: break-all;
+}
+
+.copyable-path {
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.copyable-path:hover,
+.copyable-path:focus-visible {
+  color: #f6f8ff;
+}
+
+.copyable-path:focus-visible {
+  outline: 1px solid rgba(109, 151, 255, 0.6);
+  outline-offset: 2px;
+}
+
+.viewer-path.copyable-path:hover {
+  text-decoration: underline;
+}
+
+.viewer-area {
+  position: relative;
+  flex: 1 1 auto;
+  overflow: hidden;
+  background: linear-gradient(180deg, #171920 0%, #12141a 100%);
+  z-index: 1;
+}
+
+.viewer-pane {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 1.25rem 1.5rem;
+}
+
+.viewer-pane.hidden {
+  display: none;
+}
+
+.viewer-pane[hidden] {
+  display: none !important;
+}
+
+#markdown-editor-pane {
+  padding: 0;
+  background: #10131b;
+  display: flex;
+}
+
+#markdown-editor {
+  flex: 1 1 auto;
+  border: none;
+  resize: none;
+  background: transparent;
+  color: #dfe6ff;
+  font-family: "JetBrains Mono", "Fira Code", "SFMono-Regular", "Menlo", "Consolas", monospace;
+  font-size: 0.98rem;
+  line-height: 1.6;
+  padding: 1.4rem 1.6rem;
+  outline: none;
+  caret-color: #6c9fff;
+  tab-size: 2;
+}
+
+#markdown-editor::selection {
+  background: rgba(86, 123, 255, 0.35);
+}
+
+#markdown-editor:focus-visible {
+  outline: 1px solid rgba(100, 149, 255, 0.6);
+  outline-offset: -2px;
+}
+
+.viewer-area.editing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1px;
+  background: linear-gradient(180deg, #171920 0%, #12141a 100%);
+}
+
+.viewer-area.editing .viewer-pane {
+  position: relative;
+  inset: auto;
+}
+
+.viewer-area.editing #markdown-editor-pane {
+  overflow: hidden;
+  border-right: 1px solid rgba(180, 199, 255, 0.08);
+}
+
+.viewer-area.editing #markdown-viewer {
+  border-left: 1px solid rgba(180, 199, 255, 0.08);
+  padding: 1.25rem 1.6rem;
+}
+
+.empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6c7894;
+  font-size: 0.95rem;
+  text-align: center;
+  padding: 0 1.5rem;
+}
+
+#markdown-viewer {
+  font-size: 1rem;
+  line-height: 1.62;
+  color: #e9ecf9;
+  background: #10131b;
+  z-index: 1;
+}
+
+#markdown-viewer h1,
+#markdown-viewer h2,
+#markdown-viewer h3,
+#markdown-viewer h4,
+#markdown-viewer h5,
+#markdown-viewer h6 {
+  font-weight: 600;
+  color: #ffffff;
+  margin: 1.5rem 0 0.75rem;
+}
+
+#markdown-viewer h1 {
+  font-size: 2rem;
+}
+
+#markdown-viewer h2 {
+  font-size: 1.6rem;
+}
+
+#markdown-viewer h3 {
+  font-size: 1.35rem;
+}
+
+#markdown-viewer p {
+  margin: 0.75rem 0;
+}
+
+#markdown-viewer a {
+  color: #80a4ff;
+}
+
+#markdown-viewer pre {
+  background: #11141d;
+  padding: 0.85rem;
+  border-radius: 6px;
+  overflow: auto;
+  font-size: 0.95rem;
+}
+
+#markdown-viewer code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.15rem 0.35rem;
+  border-radius: 4px;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 0.92rem;
+}
+
+#markdown-viewer pre code {
+  background: transparent;
+  padding: 0;
+}
+
+#markdown-viewer ul,
+#markdown-viewer ol {
+  padding-left: 1.5rem;
+  margin: 0.75rem 0;
+}
+
+#markdown-viewer blockquote {
+  border-left: 3px solid rgba(128, 164, 255, 0.35);
+  margin: 1rem 0;
+  padding: 0.5rem 1rem;
+  color: #b8c6ea;
+  background: rgba(128, 164, 255, 0.1);
+  border-radius: 4px;
+}
+
+#svg-viewer {
+  padding: 0;
+  overflow: hidden;
+}
+
+.svg-container {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(circle at top left, #1f273a, #10121a 65%);
+  cursor: grab;
+  z-index: 0;
+}
+
+.svg-container:active {
+  cursor: grabbing;
+}
+
+.svg-canvas {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+#svg-viewer .svg-canvas {
+  padding: 0;
+}
+
+.svg-canvas svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.svg-hint {
+  position: absolute;
+  bottom: 1rem;
+  right: 1.25rem;
+  background: rgba(16, 18, 26, 0.75);
+  color: #9ca9c9;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.mermaid-wrapper {
+  margin: 0.75rem 0;
+  background: rgba(17, 21, 33, 0.9);
+  border: 1px solid rgba(126, 162, 255, 0.2);
+  border-radius: 6px;
+  padding: 0.75rem;
+  position: relative;
+}
+
+.mermaid-wrapper.mermaid-rendering::after {
+  content: "正在渲染 Mermaid 图表...";
+  display: block;
+  color: #95a6d9;
+  font-size: 0.85rem;
+  text-align: center;
+  font-style: italic;
+}
+
+pre[data-mermaid] {
+  display: none;
+}
+
+.mermaid-diagram {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  filter: drop-shadow(0 8px 18px rgba(7, 12, 24, 0.35));
+}
+
+.mermaid-error {
+  border-radius: 6px;
+  border: 1px solid rgba(245, 96, 96, 0.45);
+  background: rgba(245, 96, 96, 0.12);
+  color: #ffb3b3;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  padding: 0.9rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.mermaid-error p {
+  margin: 0;
+}
+
+.mermaid-error-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mermaid-retry-btn {
+  padding: 0.35rem 0.85rem;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 131, 131, 0.4);
+  background: rgba(255, 131, 131, 0.18);
+  color: #ffd0d0;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.mermaid-retry-btn:hover {
+  background: rgba(255, 131, 131, 0.27);
+}

@@ -1,0 +1,68 @@
+.mode-toggle {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 999px;
+  border: 1px solid #2d3241;
+  overflow: hidden;
+  background: #202330;
+}
+
+.mode-btn {
+  padding: 0.25rem 0.9rem;
+  font-size: 0.78rem;
+  color: #a8b2cc;
+  background: transparent;
+  border: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.mode-btn[aria-pressed="true"] {
+  background: #33406a;
+  color: #ffffff;
+}
+
+.mode-btn:not([aria-pressed="true"]):hover {
+  background: rgba(62, 74, 110, 0.55);
+  color: #dfe7ff;
+}
+
+.viewer-action {
+  padding: 0.3rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid #2f3547;
+  background: #232736;
+  color: #dce4ff;
+  font-size: 0.78rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.viewer-action:hover {
+  background: #2f3447;
+  color: #ffffff;
+}
+
+.viewer-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.editor-actions button {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid #37425a;
+  background: rgba(55, 66, 90, 0.35);
+  color: #c3ceee;
+}
+
+.editor-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.editor-actions button:not(:disabled):hover {
+  background: rgba(79, 100, 143, 0.5);
+}

@@ -1,0 +1,76 @@
+.app-root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 36px minmax(0, 1fr) 26px;
+  background: #1e1e1e;
+  overflow: hidden;
+}
+
+.menu-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.75rem;
+  background: #2c2c2c;
+  border-bottom: 1px solid #3a3a3a;
+  font-size: 0.88rem;
+}
+
+.menu-group {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.menu-item {
+  padding: 0.15rem 0.6rem;
+  border-radius: 4px;
+  transition: background-color 0.15s ease;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: #3c3c3c;
+  outline: none;
+}
+
+.menu-status {
+  color: #9aa5c2;
+  font-size: 0.82rem;
+}
+
+.workspace {
+  display: flex;
+  min-height: 0;
+  border-bottom: 1px solid #262626;
+  background: #1e1e1e;
+}
+
+.editor-region {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: #1b1d24;
+}
+
+@media (max-width: 1200px) {
+  .workspace {
+    grid-template-columns: 230px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .app-root {
+    grid-template-rows: 36px minmax(0, 1fr) 26px;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sidebar {
+    display: none;
+  }
+}

@@ -1,0 +1,44 @@
+:root {
+  color-scheme: dark;
+  font-family: "Inter", "Segoe UI", "Noto Sans SC", system-ui, -apple-system,
+    BlinkMacSystemFont, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 400;
+  background-color: #1e1e1e;
+  color: #d4d4d4;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background-color: #1e1e1e;
+}
+
+body {
+  overflow: hidden;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
