@@ -19,6 +19,7 @@ export function setupWorkspaceState(
   const workspaceListeners: Array<() => void | Promise<void>> = [];
 
   services.tabContextMenu.setRelativePathResolver(getRelativePathFromWorkspace);
+  services.explorer.setRelativePathResolver(getRelativePathFromWorkspace);
 
   const openWorkspace = async (path: string, options: { notify?: boolean } = {}) => {
     const { notify: shouldNotify = true } = options;

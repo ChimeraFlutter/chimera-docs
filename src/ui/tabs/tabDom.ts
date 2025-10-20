@@ -32,21 +32,30 @@ export class TabDom {
       if (target.classList.contains("tab-close")) {
         return;
       }
-      this.options.onActivate(record.id);
+      const id = tab.dataset.path as TabId | undefined;
+      if (id) {
+        this.options.onActivate(id);
+      }
     });
 
     if (this.options.onContextMenu) {
       tab.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
-        this.options.onContextMenu?.(record.id, event);
+        const id = tab.dataset.path as TabId | undefined;
+        if (id) {
+          this.options.onContextMenu?.(id, event);
+        }
       });
     }
 
     const closeBtn = tab.querySelector(".tab-close") as HTMLButtonElement;
     closeBtn.addEventListener("click", (event) => {
       event.stopPropagation();
-      this.options.onClose(record.id);
+      const id = tab.dataset.path as TabId | undefined;
+      if (id) {
+        this.options.onClose(id);
+      }
     });
 
     tab.dataset.dirty = record.dirty ? "true" : "false";
@@ -145,6 +154,21 @@ export class TabDom {
     const span = element.querySelector(".tab-label");
     if (span) {
       span.textContent = label;
+    }
+  }
+
+  rename(oldId: TabId, record: TabRecord) {
+    const element = this.elements.get(oldId);
+    if (!element) {
+      return;
+    }
+    this.updateLabel(element, record.entry.name);
+    element.dataset.path = record.id;
+    element.dataset.dirty = record.dirty ? "true" : "false";
+    this.elements.delete(oldId);
+    this.elements.set(record.id, element);
+    if (this.activeId === oldId) {
+      this.activeId = record.id;
     }
   }
 }

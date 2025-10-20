@@ -137,4 +137,23 @@ export class TabState {
   getOrder() {
     return [...this.order];
   }
+
+  rename(oldId: TabId, entry: FsEntry): TabRecord | null {
+    const data = this.records.get(oldId);
+    if (!data) {
+      return null;
+    }
+    const newId = entry.path;
+    this.records.delete(oldId);
+    data.entry = entry;
+    this.records.set(newId, data);
+    const index = this.order.indexOf(oldId);
+    if (index >= 0) {
+      this.order[index] = newId;
+    }
+    if (this.activeId === oldId) {
+      this.activeId = newId;
+    }
+    return cloneRecord(newId, data);
+  }
 }

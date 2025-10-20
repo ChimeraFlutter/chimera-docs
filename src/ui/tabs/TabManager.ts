@@ -153,6 +153,23 @@ export class TabManager {
     return this.state.getDirtyEntries();
   }
 
+  rename(oldId: TabId, entry: FsEntry) {
+    const updated = this.state.rename(oldId, entry);
+    if (!updated) {
+      return null;
+    }
+    this.dom.rename(oldId, updated);
+    const order = this.state.getOrder();
+    const activeId = this.state.getActiveId();
+    this.overflowMenu.setItems(order, activeId);
+    if (activeId === updated.id) {
+      this.onSelect(updated);
+      this.dom.setActive(updated.id);
+    }
+    this.scheduleLayout();
+    return updated;
+  }
+
   private setupResizeObserver() {
     this.resizeObserver = new ResizeObserver(() => {
       this.scheduleLayout();

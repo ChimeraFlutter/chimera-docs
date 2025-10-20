@@ -1,19 +1,13 @@
+import type { FsEntry } from "../../core/types";
+import { initCopyPathHandlers, updateCopyPathItems } from "../context/copyPathMenu";
+import type { CopyPathItems } from "../context/copyPathMenu";
 import type { TabRecord } from "./types";
-
-interface TabContextMenuItemElements {
-  button: HTMLButtonElement;
-  detail: HTMLElement;
-}
 
 export class TabContextMenu {
   private element: HTMLDivElement;
   private visible = false;
   private currentTab: TabRecord | null = null;
-  private items: {
-    absolute: TabContextMenuItemElements;
-    fileName: TabContextMenuItemElements;
-    relative: TabContextMenuItemElements;
-  };
+  private items: CopyPathItems;
 
   constructor(
     private notify: (message: string) => void,
@@ -50,6 +44,17 @@ export class TabContextMenu {
       relative: this.resolveItem("relative"),
     };
 
+    initCopyPathHandlers(
+      this.items,
+      () => this.currentTab?.entry ?? null,
+      {
+        notify: this.notify,
+        copyToClipboard: this.copyToClipboard,
+        resolveRelativePath: (path: string) => this.getRelativePath(path),
+      },
+      () => this.hide(),
+    );
+
     this.bindEvents();
   }
 
@@ -74,7 +79,7 @@ export class TabContextMenu {
     this.currentTab = null;
   }
 
-  private resolveItem(action: "absolute" | "file" | "relative"): TabContextMenuItemElements {
+  private resolveItem(action: "absolute" | "file" | "relative"): { button: HTMLButtonElement; detail: HTMLElement } {
     const button = this.element.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
     const detailName = action === "file" ? "file" : action;
     const detail = this.element.querySelector<HTMLElement>(`[data-detail="${detailName}"]`);
@@ -90,21 +95,6 @@ export class TabContextMenu {
     });
     this.element.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-    });
-
-    this.items.absolute.button.addEventListener("click", () => {
-      const value = this.currentTab?.entry.path ?? null;
-      void this.copyValue(value, "已复制绝对路径");
-    });
-
-    this.items.fileName.button.addEventListener("click", () => {
-      const value = this.currentTab?.entry.name ?? null;
-      void this.copyValue(value, "已复制文件名");
-    });
-
-    this.items.relative.button.addEventListener("click", () => {
-      const value = this.currentTab ? this.getRelativePath(this.currentTab.entry.path) : null;
-      void this.copyValue(value, "已复制工作区相对路径");
     });
 
     document.addEventListener("pointerdown", (event) => {
@@ -160,32 +150,6 @@ export class TabContextMenu {
   }
 
   private updateContent(tab: TabRecord) {
-    this.items.absolute.detail.textContent = tab.entry.path;
-    this.items.fileName.detail.textContent = tab.entry.name;
-
-    const relative = this.getRelativePath(tab.entry.path);
-    if (relative === null) {
-      this.items.relative.detail.textContent = "未选择工作区";
-      this.items.relative.button.disabled = true;
-    } else {
-      this.items.relative.detail.textContent = relative;
-      this.items.relative.button.disabled = false;
-    }
-  }
-
-  private async copyValue(value: string | null, successMessage: string) {
-    if (!value) {
-      this.notify("没有可复制的内容");
-      this.hide();
-      return;
-    }
-    try {
-      await this.copyToClipboard(value);
-      this.notify(successMessage);
-    } catch (error) {
-      console.error("复制到剪贴板失败", error);
-      this.notify("复制失败，请重试");
-    }
-    this.hide();
+    updateCopyPathItems(this.items, tab.entry as FsEntry, (path) => this.getRelativePath(path));
   }
 }

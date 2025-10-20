@@ -83,7 +83,11 @@ export function setupServices(
     dom.editorActions,
   );
 
-  const explorer = new Explorer(dom.explorerTree, () => {}, notify);
+  const explorer = new Explorer(dom.explorerTree, () => {}, notify, {
+    copyToClipboard,
+    tabManager,
+    fileViewer,
+  });
 
   return {
     historyStore,

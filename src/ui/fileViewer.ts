@@ -74,6 +74,18 @@ export class FileViewer {
     return this.dirty;
   }
 
+  updateEntry(entry: FsEntry) {
+    if (!this.currentEntry || !this.currentState) {
+      return;
+    }
+    this.currentEntry = entry;
+    this.fileLabel && (this.fileLabel.textContent = entry.name);
+    this.statusBar.setFile(entry.path);
+    if (this.currentState.mode === "markdown") {
+      this.updateMarkdownStatus(this.currentState.content);
+    }
+  }
+
   async open(entry: FsEntry): Promise<ViewerState | null> {
     try {
       const content = await invoke<string>("read_file", { path: entry.path });

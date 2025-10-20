@@ -1,7 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { FsEntry } from "../core/types";
-import { extractName } from "../core/utils/path";
+import { extractName, getParentDirectory, normalizePathForComparison } from "../core/utils/path";
 import { resolveFileIcon } from "../core/utils/fileType";
+import { ExplorerContextMenu, type ExplorerAction, type ExplorerMenuAvailability } from "../ui/context/explorerContextMenu";
+import { ExplorerClipboard, type ClipboardState } from "./clipboard";
+import type { TabManager } from "../ui/tabManager";
+import type { FileViewer } from "../ui/fileViewer";
 
 export type ExplorerSelectHandler = (entry: FsEntry) => void;
 
@@ -14,23 +18,45 @@ export class Explorer {
   private selectedNode: HTMLElement | null = null;
   private loadedDirectories = new Set<string>();
   private onSelect: ExplorerSelectHandler;
+  private clipboard = new ExplorerClipboard();
+  private menu: ExplorerContextMenu;
+  private relativePathResolver: (path: string) => string | null = () => null;
+  private workspaceRoot: string | null = null;
 
   constructor(
     private container: HTMLElement,
     onSelect: ExplorerSelectHandler,
     private notify: (message: string) => void,
+    private deps: {
+      copyToClipboard: (value: string) => Promise<void>;
+      tabManager: TabManager;
+      fileViewer: FileViewer;
+    },
   ) {
     this.onSelect = onSelect;
+    this.menu = new ExplorerContextMenu({
+      notify: this.notify,
+      copyToClipboard: this.deps.copyToClipboard,
+      resolveRelativePath: (path) => this.relativePathResolver(path),
+      onAction: (action, entry) => {
+        void this.handleAction(action, entry);
+      },
+    });
   }
 
   setSelectHandler(handler: ExplorerSelectHandler) {
     this.onSelect = handler;
   }
 
+  setRelativePathResolver(resolver: (path: string) => string | null) {
+    this.relativePathResolver = resolver;
+  }
+
   async loadRoot(path: string) {
     this.container.innerHTML = "";
     this.selectedNode = null;
     this.loadedDirectories.clear();
+    this.workspaceRoot = path;
 
     const rootEntry: FsEntry = {
       name: extractName(path),
@@ -100,14 +126,24 @@ export class Explorer {
 
     node.append(caret, icon, label);
 
+    node.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.selectNode(node);
+      const availability = this.computeAvailability(entry);
+      this.menu.open(entry, availability, event);
+    });
+
     if (entry.kind === "directory") {
       node.addEventListener("click", async (event) => {
         event.stopPropagation();
+        this.selectNode(node);
         await this.toggleDirectory(node, entry);
       });
       node.addEventListener("keydown", async (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
+          this.selectNode(node);
           await this.toggleDirectory(node, entry);
         }
       });
@@ -158,10 +194,345 @@ export class Explorer {
   private selectNode(node: HTMLElement) {
     if (this.selectedNode) {
       this.selectedNode.dataset.selected = "false";
-      this.selectedNode.style.removeProperty("--selection-width");
     }
     node.dataset.selected = "true";
-    node.style.setProperty("--selection-width", `${node.scrollWidth}px`);
     this.selectedNode = node;
+  }
+
+  private async handleAction(action: ExplorerAction, entry: FsEntry) {
+    switch (action) {
+      case "cut":
+        this.clipboard.set({ ...entry }, "cut");
+        this.notify(`已剪切：${entry.name}`);
+        break;
+      case "copy":
+        this.clipboard.set({ ...entry }, "copy");
+        this.notify(`已复制：${entry.name}`);
+        break;
+      case "paste":
+        await this.handlePaste(entry);
+        break;
+      case "delete":
+        await this.handleDelete(entry);
+        break;
+      case "rename":
+        await this.handleRename(entry);
+        break;
+      case "new-file":
+        if (entry.kind === "directory") {
+          await this.handleCreate(entry, "file");
+        }
+        break;
+      case "new-folder":
+        if (entry.kind === "directory") {
+          await this.handleCreate(entry, "directory");
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  private computeAvailability(entry: FsEntry): ExplorerMenuAvailability {
+    const isDirectory = entry.kind === "directory";
+    return {
+      canCut: !this.isWorkspaceRoot(entry.path),
+      canCopy: true,
+      canPaste: this.canPaste(entry),
+      canDelete: !this.isWorkspaceRoot(entry.path),
+      canRename: !this.isWorkspaceRoot(entry.path),
+      canCreate: isDirectory,
+      isDirectory,
+    };
+  }
+
+  private canPaste(entry: FsEntry) {
+    const state = this.clipboard.get();
+    if (!state) {
+      return false;
+    }
+    const destination = entry.kind === "directory" ? entry.path : getParentDirectory(entry.path);
+    if (!destination) {
+      return false;
+    }
+    return this.isValidPasteTarget(destination, state);
+  }
+
+  private isValidPasteTarget(destination: string, state: ClipboardState | null) {
+    if (!state) {
+      return false;
+    }
+    const dest = destination;
+    if (state.mode === "cut") {
+      const parent = getParentDirectory(state.entry.path);
+      if (parent && this.isSamePath(parent, dest)) {
+        return false;
+      }
+      if (this.isDescendant(state.entry.path, dest)) {
+        return false;
+      }
+    }
+    if (state.entry.kind === "directory" && this.isDescendant(state.entry.path, dest)) {
+      return false;
+    }
+    if (this.isWorkspaceRoot(state.entry.path) && state.mode === "cut") {
+      return false;
+    }
+    return true;
+  }
+
+  private isWorkspaceRoot(path: string) {
+    if (!this.workspaceRoot) {
+      return false;
+    }
+    return this.isSamePath(this.workspaceRoot, path);
+  }
+
+  private isSamePath(a: string | null, b: string | null) {
+    if (!a || !b) {
+      return false;
+    }
+    return normalizePathForComparison(a) === normalizePathForComparison(b);
+  }
+
+  private isDescendant(parent: string, candidate: string) {
+    const parentNorm = normalizePathForComparison(parent);
+    let candidateNorm = normalizePathForComparison(candidate);
+    if (parentNorm.length === 0) {
+      return candidateNorm.length >= 1;
+    }
+    if (candidateNorm === parentNorm) {
+      return true;
+    }
+    if (!candidateNorm.startsWith(parentNorm)) {
+      return false;
+    }
+    candidateNorm = candidateNorm.slice(parentNorm.length);
+    return candidateNorm.startsWith("/");
+  }
+
+  private async handlePaste(target: FsEntry) {
+    const state = this.clipboard.get();
+    if (!state) {
+      this.notify("剪贴板为空");
+      return;
+    }
+    const destination = target.kind === "directory" ? target.path : getParentDirectory(target.path);
+    if (!destination) {
+      this.notify("无法确定粘贴位置");
+      return;
+    }
+    if (!this.isValidPasteTarget(destination, state)) {
+      this.notify("无法粘贴到该位置");
+      return;
+    }
+    try {
+      if (state.mode === "copy") {
+        await invoke<string>("copy_path", { source: state.entry.path, destination });
+        this.notify("已完成复制");
+        await this.refreshDirectory(destination);
+      } else {
+        const newPath = await invoke<string>("move_path", { source: state.entry.path, destination });
+        const updated: FsEntry = { ...state.entry, path: newPath, name: extractName(newPath) };
+        await this.handlePostMove(state.entry, updated);
+        this.clipboard.clear();
+        this.notify("已完成移动");
+      }
+    } catch (error) {
+      console.error(error);
+      this.notify(`粘贴失败：${(error as Error).message ?? error}`);
+    }
+  }
+
+  private async handleDelete(entry: FsEntry) {
+    if (this.isWorkspaceRoot(entry.path)) {
+      this.notify("无法删除工作区根目录");
+      return;
+    }
+    const caution = entry.kind === "directory"
+      ? `删除文件夹“${entry.name}”将移除其所有内容，确定继续吗？`
+      : `删除文件“${entry.name}”后无法恢复，确定继续吗？`;
+    const confirmed = window.confirm(caution);
+    if (!confirmed) {
+      return;
+    }
+    const tab = this.deps.tabManager.get(entry.path);
+    if (tab?.dirty) {
+      const dirtyConfirmed = window.confirm(`文件“${entry.name}”存在未保存的更改，删除将丢失这些内容，仍要继续吗？`);
+      if (!dirtyConfirmed) {
+        return;
+      }
+      this.deps.tabManager.markDirty(entry.path, false);
+    }
+    try {
+      await invoke("delete_path", { path: entry.path });
+      const parent = getParentDirectory(entry.path) ?? this.workspaceRoot;
+      if (parent) {
+        await this.refreshDirectory(parent);
+      }
+      if (tab) {
+        this.deps.tabManager.close(tab.id);
+      }
+      if (this.selectedNode?.dataset.path === entry.path) {
+        this.selectedNode = null;
+      }
+      if (this.clipboard.get()?.entry.path === entry.path) {
+        this.clipboard.clear();
+      }
+      if (entry.kind === "directory") {
+        this.loadedDirectories.delete(entry.path);
+      }
+      this.notify(`已删除：${entry.name}`);
+    } catch (error) {
+      console.error(error);
+      this.notify(`删除失败：${(error as Error).message ?? error}`);
+    }
+  }
+
+  private async handleRename(entry: FsEntry) {
+    if (this.isWorkspaceRoot(entry.path)) {
+      this.notify("无法重命名工作区根目录");
+      return;
+    }
+    const value = window.prompt("输入新名称", entry.name);
+    if (value == null) {
+      return;
+    }
+    const name = value.trim();
+    if (!name) {
+      this.notify("名称不能为空");
+      return;
+    }
+    if (name === entry.name) {
+      return;
+    }
+    if (/[\\/]/.test(name)) {
+      this.notify("名称中不能包含斜杠");
+      return;
+    }
+    try {
+      const newPath = await invoke<string>("rename_path", { path: entry.path, name });
+      const updated: FsEntry = { ...entry, name, path: newPath };
+      await this.handlePostRename(entry, updated);
+      this.notify(`已重命名为：${name}`);
+    } catch (error) {
+      console.error(error);
+      this.notify(`重命名失败：${(error as Error).message ?? error}`);
+    }
+  }
+
+  private async handleCreate(target: FsEntry, type: "file" | "directory") {
+    if (target.kind !== "directory") {
+      this.notify("仅能在文件夹中创建新项目");
+      return;
+    }
+    const label = type === "file" ? "文件" : "文件夹";
+    const value = window.prompt(`请输入${label}名称`);
+    if (value == null) {
+      return;
+    }
+    const name = value.trim();
+    if (!name) {
+      this.notify("名称不能为空");
+      return;
+    }
+    if (/[\\/]/.test(name)) {
+      this.notify("名称中不能包含斜杠");
+      return;
+    }
+    const command = type === "file" ? "create_file" : "create_directory";
+    try {
+      const newPath = await invoke<string>(command, { parent: target.path, name });
+      if (target.kind === "directory") {
+        await this.refreshDirectory(target.path);
+        const node = this.findNodeByPath(newPath);
+        if (node) {
+          this.selectNode(node);
+        }
+      }
+      this.notify(`已创建${label}：${name}`);
+    } catch (error) {
+      console.error(error);
+      this.notify(`创建${label}失败：${(error as Error).message ?? error}`);
+    }
+  }
+
+  private async handlePostMove(original: FsEntry, next: FsEntry) {
+    const sourceParent = getParentDirectory(original.path);
+    const targetParent = getParentDirectory(next.path);
+    if (sourceParent) {
+      await this.refreshDirectory(sourceParent);
+    }
+    if (targetParent && !this.isSamePath(sourceParent, targetParent)) {
+      await this.refreshDirectory(targetParent);
+    }
+    if (original.kind === "directory") {
+      this.loadedDirectories.delete(original.path);
+    }
+    await this.updateOpenEntry(original, next);
+    this.updateSelectionAfterChange(original.path, next.path);
+  }
+
+  private async handlePostRename(original: FsEntry, next: FsEntry) {
+    const parent = getParentDirectory(next.path) ?? this.workspaceRoot;
+    if (parent) {
+      await this.refreshDirectory(parent);
+    }
+    if (original.kind === "directory") {
+      this.loadedDirectories.delete(original.path);
+    }
+    await this.updateOpenEntry(original, next);
+    this.updateSelectionAfterChange(original.path, next.path);
+  }
+
+  private async updateOpenEntry(original: FsEntry, next: FsEntry) {
+    const tab = this.deps.tabManager.get(original.path);
+    if (tab) {
+      const renamed = this.deps.tabManager.rename(original.path, next);
+      if (renamed && this.deps.fileViewer.entry?.path === original.path) {
+        this.deps.fileViewer.updateEntry(next);
+      }
+    } else if (this.deps.fileViewer.entry?.path === original.path) {
+      this.deps.fileViewer.updateEntry(next);
+    }
+  }
+
+  private updateSelectionAfterChange(oldPath: string, newPath: string) {
+    if (this.selectedNode?.dataset.path === oldPath) {
+      const node = this.findNodeByPath(newPath);
+      if (node) {
+        this.selectNode(node);
+      } else {
+        this.selectedNode = null;
+      }
+    }
+  }
+
+  private async refreshDirectory(path: string) {
+    const node = this.findNodeByPath(path);
+    if (!node) {
+      return;
+    }
+    const wrapper = node.nextElementSibling as HTMLElement | null;
+    if (!wrapper || !wrapper.classList.contains("tree-children")) {
+      return;
+    }
+    try {
+      const entry = await invoke<FsEntry>("path_info", { path });
+      await this.populateDirectory(entry, wrapper, this.getDepth(node) + 1);
+    } catch (error) {
+      console.error(error);
+      this.notify(`刷新目录失败：${(error as Error).message ?? error}`);
+    }
+  }
+
+  private findNodeByPath(path: string) {
+    const nodes = this.container.querySelectorAll<HTMLElement>(".tree-node");
+    for (const node of nodes) {
+      if (node.dataset.path === path) {
+        return node;
+      }
+    }
+    return null;
   }
 }
