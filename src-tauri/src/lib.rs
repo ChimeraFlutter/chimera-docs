@@ -1,6 +1,6 @@
 use futures::channel::oneshot;
-use serde::Serialize;
-use std::{cmp::Ordering, path::PathBuf};
+use serde::{Deserialize, Serialize};
+use std::{cmp::Ordering, fs, io::ErrorKind, path::{Path, PathBuf}};
 use tauri::Window;
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
@@ -17,6 +17,81 @@ struct FsEntry {
     name: String,
     path: String,
     kind: EntryKind,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct HistoryEntry {
+    path: String,
+    name: String,
+    last_opened_at: String,
+}
+
+fn history_file_path() -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量".to_string())?;
+        return Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("XDoc-Typora2")
+            .join("history.json"));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var("APPDATA").map_err(|_| "无法获取 APPDATA 环境变量".to_string())?;
+        return Ok(PathBuf::from(appdata)
+            .join("XDoc-Typora2")
+            .join("history.json"));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量".to_string())?;
+        return Ok(PathBuf::from(home)
+            .join(".config")
+            .join("xdoctypora2")
+            .join("history.json"));
+    }
+
+    #[allow(unreachable_code)]
+    Err("当前平台暂不支持历史记录路径解析".to_string())
+}
+
+fn ensure_history_dir(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if parent.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn load_history_sync() -> Result<Vec<HistoryEntry>, String> {
+    let path = history_file_path()?;
+    match fs::read(&path) {
+        Ok(bytes) => {
+            if bytes.is_empty() {
+                return Ok(Vec::new());
+            }
+            serde_json::from_slice(&bytes).map_err(|err| err.to_string())
+        }
+        Err(err) => {
+            if err.kind() == ErrorKind::NotFound {
+                return Ok(Vec::new());
+            }
+            Err(err.to_string())
+        }
+    }
+}
+
+fn save_history_sync(entries: Vec<HistoryEntry>) -> Result<(), String> {
+    let path = history_file_path()?;
+    ensure_history_dir(&path)?;
+    let data = serde_json::to_vec_pretty(&entries).map_err(|err| err.to_string())?;
+    fs::write(&path, data).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -163,6 +238,20 @@ fn inspect_path(path: PathBuf) -> Result<FsEntry, String> {
     })
 }
 
+#[tauri::command]
+async fn load_history() -> Result<Vec<HistoryEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || load_history_sync())
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn save_history(entries: Vec<HistoryEntry>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_history_sync(entries))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -173,7 +262,9 @@ pub fn run() {
             read_file,
             write_file,
             pick_folder,
-            path_info
+            path_info,
+            load_history,
+            save_history
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

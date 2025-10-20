@@ -1,0 +1,72 @@
+import { bindCopyablePath } from "../ui/bindCopyablePath";
+import type { DomRefs } from "../ui/domRefs";
+import type { Services } from "./setupServices";
+import type { WorkspaceState } from "./setupWorkspaceState";
+import type { FolderPickerSetup } from "./setupFolderPicker";
+import type { Notification } from "../ui/notification";
+import { writeClipboardText } from "../core/services/clipboard";
+
+export function setupBindings(
+  dom: DomRefs,
+  services: Services,
+  workspace: WorkspaceState,
+  folderPicker: FolderPickerSetup,
+  notifier: Notification,
+) {
+  if (dom.openFolderBtn) {
+    dom.openFolderBtn.addEventListener("click", () => {
+      void folderPicker.selectAndOpenFolder();
+    });
+  }
+
+  if (dom.refreshButton) {
+    dom.refreshButton.disabled = true;
+    dom.refreshButton.addEventListener("click", async () => {
+      if (dom.refreshButton?.disabled) return;
+      const active = services.tabManager.getActive();
+      if (!active) return;
+      if (services.tabManager.isDirty(active.entry.path)) {
+        const confirmed = window.confirm(
+          `文件 “${active.entry.name}” 存在未保存的更改。重新加载将放弃这些更改，确定继续吗？`,
+        );
+        if (!confirmed) {
+          return;
+        }
+      }
+      const state = await services.fileViewer.reload();
+      if (state) {
+        services.tabManager.update(active.entry.path, state);
+      }
+    });
+  }
+
+  bindCopyablePath(
+    dom.currentFileLabel,
+    () => services.fileViewer.entry?.path ?? null,
+    notifier,
+    {
+      success: "已复制文件路径",
+      empty: "暂无可复制的文件路径",
+      hint: "点击复制文件路径",
+    },
+    writeClipboardText,
+  );
+
+  bindCopyablePath(
+    dom.statusFileEl,
+    () => services.fileViewer.entry?.path ?? null,
+    notifier,
+    {
+      success: "已复制文件路径",
+      empty: "尚未打开文件，无法复制路径",
+      hint: "点击复制文件路径",
+    },
+    writeClipboardText,
+  );
+
+  workspace.registerOnWorkspaceOpened(() => {
+    if (dom.refreshButton) {
+      dom.refreshButton.disabled = true;
+    }
+  });
+}

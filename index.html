@@ -12,6 +12,29 @@
     <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
       <div class="drop-message">拖放文件夹或图片以打开</div>
     </div>
+    <div id="startup-screen" class="startup-screen" aria-hidden="false">
+      <div class="startup-card" role="dialog" aria-modal="true" aria-labelledby="startup-title">
+        <div class="startup-header">
+          <h1 id="startup-title">欢迎使用 XDoc Typora2</h1>
+          <p class="startup-subtitle">选择一个工作区文件夹或从历史记录中继续。</p>
+        </div>
+        <div class="startup-actions">
+          <button id="startup-open-folder-btn" class="startup-primary-btn" type="button">
+            打开文件夹
+          </button>
+        </div>
+        <section class="startup-history" aria-labelledby="startup-history-title">
+          <div class="startup-history-header">
+            <h2 id="startup-history-title">最近打开</h2>
+            <span class="startup-history-hint">点击条目即可快速恢复工作</span>
+          </div>
+          <div id="startup-history-empty" class="startup-history-empty">
+            暂无历史记录，点击上方按钮选择一个文件夹。
+          </div>
+          <div id="startup-history-list" class="startup-history-list" role="list"></div>
+        </section>
+      </div>
+    </div>
     <div id="app" class="app-root">
       <header class="menu-bar" role="menubar">
         <div class="menu-group">
