@@ -11,6 +11,8 @@ import { setupBindings } from "./setup/setupBindings";
 import { setupKeyboardShortcuts } from "./setup/setupKeyboardShortcuts";
 import { setupDragAndDrop } from "./setup/setupDragAndDrop";
 import { setupGlobalGuards } from "./setup/setupGlobalGuards";
+import { setupSidebarControls } from "./setup/setupSidebarControls";
+import { setupSidebarResize } from "./setup/setupSidebarResize";
 
 const dom = setupDom();
 const notifications = setupNotifications();
@@ -18,6 +20,8 @@ const services = setupServices(dom, notifications, writeClipboardText);
 const workspace = setupWorkspaceState(dom, services, notifications.notify);
 const folderPicker = setupFolderPicker(workspace, notifications.notify);
 
+const sidebarController = setupSidebarControls(dom);
+setupSidebarResize(dom, sidebarController);
 setupStartupScreen(dom, services, workspace, notifications.notifier, folderPicker.selectAndOpenFolder);
 setupBindings(dom, services, workspace, folderPicker, notifications.notifier);
 setupKeyboardShortcuts(services);

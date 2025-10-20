@@ -48,15 +48,66 @@
         <div class="menu-status" aria-live="polite">XDoc Typora2</div>
       </header>
 
-      <div class="workspace">
-        <aside class="sidebar" aria-label="资源管理器">
+      <div id="workspace-root" class="workspace">
+        <nav id="activity-bar" class="activity-bar" aria-label="侧边栏视图">
+          <button
+            id="activity-explorer-btn"
+            class="activity-item"
+            type="button"
+            data-view="explorer"
+            aria-pressed="false"
+            aria-label="资源管理器"
+          >
+            <span class="activity-icon" aria-hidden="true">📁</span>
+            <span class="activity-label">资源</span>
+          </button>
+          <button
+            id="activity-search-btn"
+            class="activity-item"
+            type="button"
+            data-view="search"
+            aria-pressed="false"
+            aria-label="搜索"
+          >
+            <span class="activity-icon" aria-hidden="true">🔍</span>
+            <span class="activity-label">搜索</span>
+          </button>
+        </nav>
+
+        <aside id="sidebar" class="sidebar" aria-label="侧边栏">
           <div class="sidebar-header">
-            <div class="sidebar-title">资源管理器</div>
-            <button id="open-folder-btn" class="sidebar-action" type="button">打开文件夹</button>
+            <div id="sidebar-title" class="sidebar-title">资源管理器</div>
+            <div class="sidebar-header-actions">
+              <button id="open-folder-btn" class="sidebar-action" type="button">打开文件夹</button>
+            </div>
           </div>
-          <div id="current-folder" class="current-folder">未选择文件夹</div>
-          <div id="explorer-tree" class="explorer-tree" tabindex="0"></div>
+          <div class="sidebar-content">
+            <section id="sidebar-explorer-pane" class="sidebar-pane" data-view="explorer">
+              <div id="explorer-tree" class="explorer-tree" tabindex="0"></div>
+            </section>
+            <section
+              id="sidebar-search-pane"
+              class="sidebar-pane"
+              data-view="search"
+              hidden
+              aria-live="polite"
+            >
+              <div class="sidebar-placeholder">
+                <div class="placeholder-title">搜索功能开发中</div>
+                <p class="placeholder-hint">敬请期待更多强大的检索能力。</p>
+              </div>
+            </section>
+          </div>
         </aside>
+
+        <div
+          id="sidebar-sash"
+          class="sidebar-sash"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整侧边栏宽度"
+          tabindex="0"
+        ></div>
 
         <main class="editor-region" role="main">
           <div class="editor-header">

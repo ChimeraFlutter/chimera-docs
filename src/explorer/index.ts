@@ -158,8 +158,10 @@ export class Explorer {
   private selectNode(node: HTMLElement) {
     if (this.selectedNode) {
       this.selectedNode.dataset.selected = "false";
+      this.selectedNode.style.removeProperty("--selection-width");
     }
     node.dataset.selected = "true";
+    node.style.setProperty("--selection-width", `${node.scrollWidth}px`);
     this.selectedNode = node;
   }
 }

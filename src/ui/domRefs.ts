@@ -1,7 +1,15 @@
 export interface DomRefs {
+  workspaceRoot: HTMLElement;
+  activityBar: HTMLElement;
+  activityExplorerButton: HTMLButtonElement;
+  activitySearchButton: HTMLButtonElement;
+  sidebar: HTMLElement;
+  sidebarTitle: HTMLElement;
+  sidebarExplorerPane: HTMLElement;
+  sidebarSearchPane: HTMLElement;
+  sidebarSash: HTMLElement;
   openFolderBtn: HTMLButtonElement | null;
   refreshButton: HTMLButtonElement | null;
-  currentFolderLabel: HTMLElement | null;
   currentFileLabel: HTMLElement | null;
   explorerTree: HTMLElement;
   markdownPane: HTMLElement;
@@ -30,9 +38,17 @@ export interface DomRefs {
 
 export function resolveDomRefs(doc = document): DomRefs {
   const refs = {
+    workspaceRoot: doc.getElementById("workspace-root"),
+    activityBar: doc.getElementById("activity-bar"),
+    activityExplorerButton: doc.getElementById("activity-explorer-btn") as HTMLButtonElement | null,
+    activitySearchButton: doc.getElementById("activity-search-btn") as HTMLButtonElement | null,
+    sidebar: doc.getElementById("sidebar"),
+    sidebarTitle: doc.getElementById("sidebar-title"),
+    sidebarExplorerPane: doc.getElementById("sidebar-explorer-pane"),
+    sidebarSearchPane: doc.getElementById("sidebar-search-pane"),
+    sidebarSash: doc.getElementById("sidebar-sash"),
     openFolderBtn: doc.getElementById("open-folder-btn") as HTMLButtonElement | null,
     refreshButton: doc.getElementById("refresh-file-btn") as HTMLButtonElement | null,
-    currentFolderLabel: doc.getElementById("current-folder"),
     currentFileLabel: doc.getElementById("current-file-label"),
     explorerTree: doc.getElementById("explorer-tree"),
     markdownPane: doc.getElementById("markdown-viewer"),
@@ -63,7 +79,7 @@ export function resolveDomRefs(doc = document): DomRefs {
 
   const missing = Object.entries(refs)
     .filter(([key, value]) => {
-      if (key === "openFolderBtn" || key === "refreshButton" || key === "currentFolderLabel" || key === "currentFileLabel") {
+      if (key === "openFolderBtn" || key === "refreshButton" || key === "currentFileLabel") {
         return false;
       }
       if (key === "markdownEditor" || key === "saveFileButton" || key === "editorActions" || key === "startupOpenButton") {

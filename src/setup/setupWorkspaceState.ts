@@ -42,9 +42,6 @@ export function setupWorkspaceState(
         await openFileEntry(entry);
       });
       workspaceRootPath = path;
-      if (dom.currentFolderLabel) {
-        dom.currentFolderLabel.textContent = path;
-      }
       services.statusBar.setInfo(`Workspace • ${extractName(path)}`);
       try {
         await services.historyStore.record(path, extractName(path));
