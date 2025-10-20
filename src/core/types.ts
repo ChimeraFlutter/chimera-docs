@@ -6,7 +6,7 @@ export interface FsEntry {
   kind: EntryKind;
 }
 
-export type ViewerMode = "markdown" | "svg" | "unsupported";
+export type ViewerMode = "markdown" | "mermaid" | "svg" | "unsupported";
 
 export interface SvgViewBox {
   x: number;
@@ -30,6 +30,12 @@ export interface ViewerState {
   mode: ViewerMode;
   content: string;
   svgState?: SvgViewportState;
+}
+
+export interface MermaidPreviewResponse {
+  svg: string;
+  cachePath: string;
+  fromCache: boolean;
 }
 
 export type ExplorerSelectHandler = (entry: FsEntry) => void;

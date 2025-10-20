@@ -275,6 +275,77 @@
   pointer-events: none;
 }
 
+.mermaid-preview {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  color: #dbe3ff;
+  text-align: center;
+}
+
+.mermaid-preview.mermaid-ready,
+.mermaid-preview.mermaid-error,
+.mermaid-preview.mermaid-stale {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.mermaid-preview-svg {
+  width: 100%;
+  overflow: auto;
+  max-height: inherit;
+}
+
+.mermaid-preview-svg svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.mermaid-preview-svg.mermaid-preview-empty {
+  border: 1px dashed rgba(128, 146, 204, 0.35);
+  border-radius: 8px;
+  padding: 2rem;
+  color: #7b86a8;
+}
+
+.mermaid-preview-message {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: #9da9c9;
+  max-width: 28rem;
+}
+
+.mermaid-preview.mermaid-loading .mermaid-preview-message::before {
+  content: "";
+  display: inline-block;
+  width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 50%;
+  border: 2px solid rgba(128, 146, 204, 0.2);
+  border-top-color: #8092cc;
+  margin-right: 0.45rem;
+  vertical-align: middle;
+  animation: mermaid-spin 1s linear infinite;
+}
+
+.mermaid-preview.mermaid-error .mermaid-preview-message {
+  color: #ff8f9b;
+}
+
+.mermaid-preview.mermaid-stale .mermaid-preview-message {
+  color: #e3d28f;
+}
+
+@keyframes mermaid-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .mermaid-wrapper {
   margin: 0.75rem 0;
   background: rgba(17, 21, 33, 0.9);

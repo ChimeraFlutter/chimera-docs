@@ -1,13 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { FsEntry, MarkdownViewMode, SvgViewportState, ViewerMode, ViewerState } from "../core/types";
+import type {
+  FsEntry,
+  MarkdownViewMode,
+  MermaidPreviewResponse,
+  SvgViewportState,
+  ViewerMode,
+  ViewerState,
+} from "../core/types";
 import { SvgViewport } from "./svgViewport";
 import { StatusBar } from "./statusBar";
 import type { Notification } from "./notification";
-import { isMarkdown, isSvg } from "../core/utils/fileType";
+import { isMarkdown, isMermaid, isSvg } from "../core/utils/fileType";
 
 export interface MermaidRendererLike {
   render(container: HTMLElement): Promise<void>;
 }
+
+type MermaidViewState = "pending" | "loading" | "ready" | "error" | "stale";
 
 export class FileViewer {
   private currentEntry: FsEntry | null = null;
@@ -15,6 +24,11 @@ export class FileViewer {
   private markdownMode: MarkdownViewMode = "preview";
   private previewFrame: number | null = null;
   private dirty = false;
+  private workspaceRootResolver: (() => string | null) | null = null;
+  private mermaidRenderToken = 0;
+  private lastMermaidSvg: string | null = null;
+  private lastMermaidFromCache = false;
+  private mermaidPreviewStale = false;
 
   constructor(
     private markdownPane: HTMLElement,
@@ -58,6 +72,10 @@ export class FileViewer {
     this.svgViewport.setStateChangeHandler((state) => this.onSvgViewportChange(state));
   }
 
+  setWorkspaceRootResolver(resolver: () => string | null) {
+    this.workspaceRootResolver = resolver;
+  }
+
   get entry() {
     return this.currentEntry;
   }
@@ -81,7 +99,7 @@ export class FileViewer {
     this.currentEntry = entry;
     this.fileLabel && (this.fileLabel.textContent = entry.name);
     this.statusBar.setFile(entry.path);
-    if (this.currentState.mode === "markdown") {
+    if (this.currentState.mode === "markdown" || this.currentState.mode === "mermaid") {
       this.updateMarkdownStatus(this.currentState.content);
     }
   }
@@ -152,29 +170,50 @@ export class FileViewer {
     this.markdownMode = mode;
     this.updateModeButtons();
     this.applyMarkdownLayout();
-    if (this.currentState?.mode === "markdown") {
+    if (this.currentState?.mode === "markdown" || this.currentState?.mode === "mermaid") {
       this.updateMarkdownStatus(this.currentState.content);
-      if (this.markdownMode === "edit") {
+      if (this.markdownMode === "edit" && this.currentState.mode === "markdown") {
         this.syncPreviewScroll();
+      }
+      if (this.currentState.mode === "mermaid") {
+        if (this.markdownMode === "preview") {
+          if (this.mermaidPreviewStale) {
+            this.markMermaidPreviewStale();
+          } else if (this.lastMermaidSvg) {
+            this.updateMermaidView("ready", { svg: this.lastMermaidSvg });
+          } else {
+            void this.renderMermaidPreview(this.currentState.content, true, { force: false });
+          }
+        } else if (this.mermaidPreviewStale) {
+          this.markMermaidPreviewStale();
+        }
       }
     }
   }
 
   async save(): Promise<boolean> {
-    if (!this.currentEntry || !this.currentState || this.currentState.mode !== "markdown") {
-      this.notifier.show("当前没有可保存的 Markdown 文件");
+    if (
+      !this.currentEntry ||
+      !this.currentState ||
+      (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid")
+    ) {
+      this.notifier.show("当前没有可保存的 Markdown/Mermaid 文件");
       return false;
     }
 
     const content = this.deps.editor.value;
+    const mode = this.currentState.mode;
     const previousDisabled = this.deps.saveButton.disabled;
     this.deps.saveButton.disabled = true;
 
     try {
       await invoke("write_file", { path: this.currentEntry.path, content });
-      this.currentState = { mode: "markdown", content };
+      this.currentState = { mode, content };
       this.deps.onStateChange(this.currentEntry, this.currentState);
       this.applyDirtyState(false, true);
+      if (mode === "mermaid") {
+        await this.renderMermaidPreview(content, false, { force: true });
+      }
       this.notifier.show(`已保存文件：${this.currentEntry.name}`);
       return true;
     } catch (error) {
@@ -196,11 +235,22 @@ export class FileViewer {
     const { dirty = false, resetScroll = true, notifyDirty = false } = options;
     const mode = forcedMode ?? this.detectMode(entry.name);
 
+    const previousEntry = this.currentEntry;
+    const isDifferentFile = !previousEntry || previousEntry.path !== entry.path;
     this.currentEntry = entry;
     this.currentState = { content, mode };
 
+    if (mode === "mermaid") {
+      if (isDifferentFile) {
+        this.resetMermaidPreviewState();
+      }
+    } else {
+      this.resetMermaidPreviewState();
+    }
+
     switch (mode) {
       case "markdown":
+      case "mermaid":
         this.showMarkdown(content, resetScroll);
         this.currentState.svgState = undefined;
         break;
@@ -221,16 +271,24 @@ export class FileViewer {
   }
 
   private showMarkdown(content: string, resetScroll: boolean) {
+    const isMermaidFile = this.currentState?.mode === "mermaid";
+
     this.emptyPane.classList.add("hidden");
     this.svgPane.classList.add("hidden");
     this.markdownPane.classList.remove("hidden");
     this.deps.editor.value = content;
-    this.renderMarkdownImmediate(content, resetScroll);
+
+    if (isMermaidFile) {
+      void this.renderMermaidPreview(content, resetScroll, { force: false });
+    } else {
+      this.renderMarkdownImmediate(content, resetScroll);
+    }
+
     this.statusBar.setZoom("—");
     this.setViewerToolsVisible(true);
     this.applyMarkdownLayout();
     this.updateMarkdownStatus(content);
-    if (this.markdownMode === "edit") {
+    if (this.markdownMode === "edit" && !isMermaidFile) {
       this.syncPreviewScroll();
     }
     this.updateSaveButton();
@@ -301,7 +359,129 @@ export class FileViewer {
     void this.mermaidRenderer.render(this.markdownPane);
   }
 
+  private getWorkspaceRoot(): string | null {
+    if (!this.workspaceRootResolver) {
+      return null;
+    }
+    try {
+      return this.workspaceRootResolver() ?? null;
+    } catch (error) {
+      console.warn("获取工作区根目录失败", error);
+      return null;
+    }
+  }
+
+  private resetMermaidPreviewState() {
+    this.mermaidRenderToken += 1;
+    this.lastMermaidSvg = null;
+    this.lastMermaidFromCache = false;
+    this.mermaidPreviewStale = false;
+  }
+
+  private escapeHtml(value: string) {
+    return value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
+  private updateMermaidView(state: MermaidViewState, options: { svg?: string | null; message?: string } = {}) {
+    const { svg = null, message } = options;
+    const container = document.createElement("div");
+    container.className = `mermaid-preview mermaid-${state}`;
+
+    const svgHolder = document.createElement("div");
+    svgHolder.className = "mermaid-preview-svg";
+    if (svg) {
+      svgHolder.innerHTML = svg;
+      svgHolder.classList.remove("mermaid-preview-empty");
+    } else {
+      svgHolder.innerHTML = "";
+      svgHolder.classList.add("mermaid-preview-empty");
+    }
+    container.appendChild(svgHolder);
+
+    if (message) {
+      const messageEl = document.createElement("div");
+      messageEl.className = "mermaid-preview-message";
+      messageEl.innerHTML = this.escapeHtml(message).replace(/\r?\n/g, "<br />");
+      container.appendChild(messageEl);
+    }
+
+    this.markdownPane.replaceChildren(container);
+  }
+
+  private async renderMermaidPreview(content: string, resetScroll: boolean, options: { force?: boolean } = {}) {
+    if (!this.currentEntry || this.currentState?.mode !== "mermaid") {
+      return;
+    }
+
+    if (this.mermaidPreviewStale && !options.force) {
+      this.updateMermaidView("stale", {
+        svg: this.lastMermaidSvg,
+        message: "内容已修改，保存后更新预览",
+      });
+      this.updateMarkdownStatus(content);
+      return;
+    }
+
+    const token = ++this.mermaidRenderToken;
+    const workspaceRoot = this.getWorkspaceRoot();
+    const loadingMessage = this.lastMermaidSvg ? "正在更新预览…" : "正在生成预览…";
+    this.updateMermaidView("loading", {
+      svg: this.lastMermaidSvg,
+      message: loadingMessage,
+    });
+
+    try {
+      const result = await invoke<MermaidPreviewResponse>("render_mermaid_svg", {
+        path: this.currentEntry.path,
+        workspaceRoot,
+      });
+      if (token !== this.mermaidRenderToken) {
+        return;
+      }
+      this.lastMermaidSvg = result.svg;
+      this.lastMermaidFromCache = result.fromCache;
+      this.mermaidPreviewStale = false;
+      this.updateMermaidView("ready", { svg: result.svg });
+      if (resetScroll) {
+        this.markdownPane.scrollTo({ top: 0 });
+      }
+      this.updateMarkdownStatus(content);
+    } catch (error) {
+      if (token !== this.mermaidRenderToken) {
+        return;
+      }
+      const message = (error as Error).message ?? `${error}`;
+      this.updateMermaidView("error", {
+        svg: this.lastMermaidSvg,
+        message,
+      });
+      this.notifier.show(`Mermaid 预览失败：${message}`);
+      this.updateMarkdownStatus(content);
+    }
+  }
+
+  private markMermaidPreviewStale() {
+    if (!this.currentState || this.currentState.mode !== "mermaid") {
+      return;
+    }
+    if (!this.mermaidPreviewStale) {
+      this.mermaidRenderToken += 1;
+    }
+    this.mermaidPreviewStale = true;
+    this.updateMermaidView("stale", {
+      svg: this.lastMermaidSvg,
+      message: "内容已修改，保存后更新预览",
+    });
+    this.updateMarkdownStatus(this.currentState.content);
+  }
+
   private schedulePreviewUpdate(content: string) {
+    if (this.currentState?.mode === "mermaid") {
+      return;
+    }
     if (this.previewFrame !== null) {
       cancelAnimationFrame(this.previewFrame);
     }
@@ -329,27 +509,44 @@ export class FileViewer {
   }
 
   private onEditorInput() {
-    if (!this.currentEntry || !this.currentState || this.currentState.mode !== "markdown") {
+    if (!this.currentEntry || !this.currentState) {
+      return;
+    }
+    if (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid") {
       return;
     }
 
     const value = this.deps.editor.value;
-    this.currentState = { mode: "markdown", content: value };
+    const mode = this.currentState.mode;
+    this.currentState = { mode, content: value };
     this.deps.onStateChange(this.currentEntry, this.currentState);
-    this.schedulePreviewUpdate(value);
+    if (mode === "mermaid") {
+      this.markMermaidPreviewStale();
+    } else {
+      this.schedulePreviewUpdate(value);
+    }
     this.updateMarkdownStatus(value);
     this.applyDirtyState(true, true);
   }
 
   private updateMarkdownStatus(content: string) {
-    if (!this.currentState || this.currentState.mode !== "markdown") {
+    if (!this.currentState || (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid")) {
       return;
     }
     const lines = content.split(/\r?\n/).length;
     const wordArray = content.trim().split(/\s+/).filter(Boolean);
     const words = wordArray.length;
     const modeLabel = this.markdownMode === "edit" ? "编辑模式" : "预览模式";
-    let info = `Markdown • ${modeLabel} • ${lines} 行 • ${words} 词`;
+    const docLabel = this.currentState.mode === "mermaid" ? "Mermaid" : "Markdown";
+    let info = `${docLabel} • ${modeLabel} • ${lines} 行 • ${words} 词`;
+    if (this.currentState.mode === "mermaid") {
+      if (this.lastMermaidFromCache) {
+        info += " • 使用缓存";
+      }
+      if (this.mermaidPreviewStale) {
+        info += " • 预览待更新";
+      }
+    }
     if (this.dirty) {
       info += " • 已修改";
     }
@@ -357,7 +554,8 @@ export class FileViewer {
   }
 
   private applyMarkdownLayout() {
-    const isEditing = this.markdownMode === "edit" && this.currentState?.mode === "markdown";
+    const isTextDocument = this.currentState?.mode === "markdown" || this.currentState?.mode === "mermaid";
+    const isEditing = this.markdownMode === "edit" && isTextDocument;
     this.deps.viewerArea.classList.toggle("editing", isEditing);
 
     if (isEditing) {
@@ -426,6 +624,15 @@ export class FileViewer {
       return;
     }
     this.dirty = nextDirty;
+    if (this.currentState?.mode === "mermaid") {
+      this.mermaidPreviewStale = nextDirty;
+      if (nextDirty) {
+        this.updateMermaidView("stale", {
+          svg: this.lastMermaidSvg,
+          message: "内容已修改，保存后更新预览",
+        });
+      }
+    }
     if (notify) {
       this.deps.onDirtyChange(this.currentEntry, nextDirty);
     }
@@ -434,7 +641,12 @@ export class FileViewer {
   }
 
   private shouldDisableSaveButton() {
-    return !this.currentEntry || !this.currentState || this.currentState.mode !== "markdown" || !this.dirty;
+    return (
+      !this.currentEntry ||
+      !this.currentState ||
+      (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid") ||
+      !this.dirty
+    );
   }
 
   private updateSaveButton() {
@@ -442,6 +654,7 @@ export class FileViewer {
   }
 
   private detectMode(fileName: string): ViewerMode {
+    if (isMermaid(fileName)) return "mermaid";
     if (isMarkdown(fileName)) return "markdown";
     if (isSvg(fileName)) return "svg";
     return "unsupported";

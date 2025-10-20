@@ -1,8 +1,16 @@
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
-use std::{cmp::Ordering, fs, io::ErrorKind, path::{Path, PathBuf}};
+use std::{
+    cmp::Ordering,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tauri::Window;
 use tauri_plugin_dialog::{DialogExt, FilePath};
+use which::which;
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +35,23 @@ struct HistoryEntry {
     last_opened_at: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct MermaidCacheMetadata {
+    content_hash: String,
+    rendered_at: u64,
+    mmdc_version: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MermaidRenderResult {
+    svg: String,
+    cache_path: String,
+    from_cache: bool,
+}
+
 fn history_file_path() -> Result<PathBuf, String> {
     #[cfg(target_os = "macos")]
     {
@@ -40,7 +65,8 @@ fn history_file_path() -> Result<PathBuf, String> {
 
     #[cfg(target_os = "windows")]
     {
-        let appdata = std::env::var("APPDATA").map_err(|_| "无法获取 APPDATA 环境变量".to_string())?;
+        let appdata =
+            std::env::var("APPDATA").map_err(|_| "无法获取 APPDATA 环境变量".to_string())?;
         return Ok(PathBuf::from(appdata)
             .join("XDoc-Typora2")
             .join("history.json"));
@@ -94,6 +120,180 @@ fn save_history_sync(entries: Vec<HistoryEntry>) -> Result<(), String> {
     fs::write(&path, data).map_err(|err| err.to_string())
 }
 
+fn md5_hex_bytes(data: &[u8]) -> String {
+    let digest = md5::compute(data);
+    format!("{:x}", digest)
+}
+
+fn md5_hex_str(value: &str) -> String {
+    md5_hex_bytes(value.as_bytes())
+}
+
+fn current_timestamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn mermaid_cache_directory(
+    source_file: &Path,
+    workspace_root: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if let Some(root) = workspace_root {
+        if source_file.starts_with(root) {
+            return Ok(root.join(".xdoc").join("caches"));
+        }
+    }
+
+    let parent = source_file
+        .parent()
+        .ok_or_else(|| "无法确定缓存目录".to_string())?;
+
+    Ok(parent.join(".xdoc").join("caches"))
+}
+
+fn read_mermaid_cache_metadata(path: &Path) -> Result<Option<MermaidCacheMetadata>, String> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|err| err.to_string())
+        }
+        Err(err) => {
+            if err.kind() == ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(err.to_string())
+            }
+        }
+    }
+}
+
+fn write_mermaid_cache_metadata(
+    path: &Path,
+    metadata: &MermaidCacheMetadata,
+) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "无法确定缓存元数据目录".to_string())?;
+    fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    let data = serde_json::to_vec_pretty(metadata).map_err(|err| err.to_string())?;
+    fs::write(path, data).map_err(|err| err.to_string())
+}
+
+fn render_mermaid_svg_sync(
+    path: PathBuf,
+    workspace_root: Option<PathBuf>,
+) -> Result<MermaidRenderResult, String> {
+    if !path.exists() {
+        return Err("文件不存在".to_string());
+    }
+    if !path.is_file() {
+        return Err("目标不是文件".to_string());
+    }
+
+    let source_bytes = fs::read(&path).map_err(|err| format!("读取文件失败：{}", err))?;
+    let content_hash = md5_hex_bytes(&source_bytes);
+
+    let normalized_path = path.to_string_lossy().replace('\\', "/");
+    let path_hash = md5_hex_str(&normalized_path);
+
+    let workspace_root_ref = workspace_root.as_ref().map(PathBuf::as_path);
+    let cache_dir = mermaid_cache_directory(&path, workspace_root_ref)?;
+    fs::create_dir_all(&cache_dir).map_err(|err| format!("创建缓存目录失败：{}", err))?;
+
+    let svg_path = cache_dir.join(format!("{}.svg", path_hash));
+    let meta_path = cache_dir.join(format!("{}.json", path_hash));
+
+    if let Some(metadata) = read_mermaid_cache_metadata(&meta_path)? {
+        if metadata.content_hash == content_hash && metadata.error.is_none() && svg_path.exists() {
+            let svg = fs::read_to_string(&svg_path)
+                .map_err(|err| format!("读取缓存 SVG 失败：{}", err))?;
+            return Ok(MermaidRenderResult {
+                svg,
+                cache_path: svg_path.to_string_lossy().to_string(),
+                from_cache: true,
+            });
+        }
+    }
+
+    let mmdc_path = which("mmdc").map_err(|_| {
+        "未检测到 mmdc 命令。请先安装 @mermaid-js/mermaid-cli（npm install -g @mermaid-js/mermaid-cli）。".to_string()
+    })?;
+
+    let version_output = Command::new(&mmdc_path)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let command_output = Command::new(&mmdc_path)
+        .arg("-i")
+        .arg(&path)
+        .arg("-o")
+        .arg(&svg_path)
+        .output()
+        .map_err(|err| format!("执行 mmdc 失败：{}", err))?;
+
+    if !command_output.status.success() {
+        let mut stderr = String::from_utf8_lossy(&command_output.stderr)
+            .trim()
+            .to_string();
+        if stderr.is_empty() {
+            stderr = "未知错误".to_string();
+        }
+        let metadata = MermaidCacheMetadata {
+            content_hash,
+            rendered_at: current_timestamp(),
+            mmdc_version: version_output,
+            error: Some(stderr.clone()),
+        };
+        let _ = write_mermaid_cache_metadata(&meta_path, &metadata);
+        return Err(format!("Mermaid 渲染失败：{}", stderr));
+    }
+
+    let svg =
+        fs::read_to_string(&svg_path).map_err(|err| format!("读取生成的 SVG 失败：{}", err))?;
+    let metadata = MermaidCacheMetadata {
+        content_hash,
+        rendered_at: current_timestamp(),
+        mmdc_version: version_output,
+        error: None,
+    };
+    write_mermaid_cache_metadata(&meta_path, &metadata)?;
+
+    Ok(MermaidRenderResult {
+        svg,
+        cache_path: svg_path.to_string_lossy().to_string(),
+        from_cache: false,
+    })
+}
+
+#[tauri::command]
+async fn render_mermaid_svg(
+    path: String,
+    workspace_root: Option<String>,
+) -> Result<MermaidRenderResult, String> {
+    let root = workspace_root.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        }
+    });
+
+    tauri::async_runtime::spawn_blocking(move || render_mermaid_svg_sync(PathBuf::from(path), root))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
 #[tauri::command]
 async fn read_directory(path: String) -> Result<Vec<FsEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || read_directory_sync(PathBuf::from(path)))
@@ -112,11 +312,7 @@ fn read_directory_sync(path: PathBuf) -> Result<Vec<FsEntry>, String> {
     for entry_result in iterator {
         let entry = entry_result.map_err(|err| err.to_string())?;
         let metadata = entry.metadata().map_err(|err| err.to_string())?;
-        let name = entry
-            .file_name()
-            .to_string_lossy()
-            .trim()
-            .to_string();
+        let name = entry.file_name().to_string_lossy().trim().to_string();
         let entry_path = entry.path();
 
         if metadata.is_dir() {
@@ -135,10 +331,7 @@ fn read_directory_sync(path: PathBuf) -> Result<Vec<FsEntry>, String> {
     }
 
     entries.sort_by(|a, b| match a.kind.cmp(&b.kind) {
-        Ordering::Equal => a
-            .name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase()),
+        Ordering::Equal => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
         other => other,
     });
 
@@ -265,7 +458,9 @@ fn rename_path_sync(path: PathBuf, name: String) -> Result<String, String> {
         return Err("目标路径不存在".to_string());
     }
     validate_name(&name)?;
-    let parent = path.parent().ok_or_else(|| "无法确定目标位置".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "无法确定目标位置".to_string())?;
     ensure_directory(parent)?;
     let target = parent.join(&name);
     if target.exists() {
@@ -346,16 +541,20 @@ async fn rename_path(path: String, name: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn copy_path(source: String, destination: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || copy_path_sync(PathBuf::from(source), PathBuf::from(destination)))
-        .await
-        .map_err(|err| err.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        copy_path_sync(PathBuf::from(source), PathBuf::from(destination))
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
 async fn move_path(source: String, destination: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || move_path_sync(PathBuf::from(source), PathBuf::from(destination)))
-        .await
-        .map_err(|err| err.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        move_path_sync(PathBuf::from(source), PathBuf::from(destination))
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -443,7 +642,8 @@ pub fn run() {
             pick_folder,
             path_info,
             load_history,
-            save_history
+            save_history,
+            render_mermaid_svg
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

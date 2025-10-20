@@ -18,6 +18,7 @@ const dom = setupDom();
 const notifications = setupNotifications();
 const services = setupServices(dom, notifications, writeClipboardText);
 const workspace = setupWorkspaceState(dom, services, notifications.notify);
+services.fileViewer.setWorkspaceRootResolver(() => workspace.getWorkspaceRootPath());
 const folderPicker = setupFolderPicker(workspace, notifications.notify);
 
 const sidebarController = setupSidebarControls(dom);

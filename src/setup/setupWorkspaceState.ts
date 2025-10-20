@@ -7,6 +7,7 @@ export interface WorkspaceState {
   openWorkspace: (path: string, options?: { notify?: boolean }) => Promise<void>;
   openFileEntry: (entry: FsEntry) => Promise<void>;
   getRelativePathFromWorkspace: (path: string) => string | null;
+  getWorkspaceRootPath: () => string | null;
   registerOnWorkspaceOpened: (handler: () => void | Promise<void>) => void;
 }
 
@@ -104,10 +105,18 @@ export function setupWorkspaceState(
     workspaceListeners.push(handler);
   };
 
+  function getWorkspaceRootPath() {
+    if (!workspaceRootPath) {
+      return null;
+    }
+    return sanitizeWorkspaceRoot(workspaceRootPath);
+  }
+
   return {
     openWorkspace,
     openFileEntry,
     getRelativePathFromWorkspace,
+    getWorkspaceRootPath,
     registerOnWorkspaceOpened,
   };
 }
