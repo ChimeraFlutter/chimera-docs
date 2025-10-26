@@ -16,8 +16,6 @@ export interface MermaidRendererLike {
   render(container: HTMLElement): Promise<void>;
 }
 
-type MermaidViewState = "pending" | "loading" | "ready" | "error" | "stale";
-
 export class FileViewer {
   private currentEntry: FsEntry | null = null;
   private currentState: ViewerState | null = null;
@@ -169,25 +167,18 @@ export class FileViewer {
     }
     this.markdownMode = mode;
     this.updateModeButtons();
-    this.applyMarkdownLayout();
-    if (this.currentState?.mode === "markdown" || this.currentState?.mode === "mermaid") {
-      this.updateMarkdownStatus(this.currentState.content);
-      if (this.markdownMode === "edit" && this.currentState.mode === "markdown") {
+
+    if (!this.currentState) {
+      return;
+    }
+
+    if (this.currentState.mode === "markdown") {
+      this.showMarkdown(this.currentState.content, false);
+      if (this.markdownMode === "edit") {
         this.syncPreviewScroll();
       }
-      if (this.currentState.mode === "mermaid") {
-        if (this.markdownMode === "preview") {
-          if (this.mermaidPreviewStale) {
-            this.markMermaidPreviewStale();
-          } else if (this.lastMermaidSvg) {
-            this.updateMermaidView("ready", { svg: this.lastMermaidSvg });
-          } else {
-            void this.renderMermaidPreview(this.currentState.content, true, { force: false });
-          }
-        } else if (this.mermaidPreviewStale) {
-          this.markMermaidPreviewStale();
-        }
-      }
+    } else if (this.currentState.mode === "mermaid") {
+      this.showMermaid(this.currentState.content, false, this.currentState.svgState);
     }
   }
 
@@ -212,7 +203,7 @@ export class FileViewer {
       this.deps.onStateChange(this.currentEntry, this.currentState);
       this.applyDirtyState(false, true);
       if (mode === "mermaid") {
-        await this.renderMermaidPreview(content, false, { force: true });
+        await this.renderMermaidPreview(content, this.currentState.svgState, { force: true });
       }
       this.notifier.show(`已保存文件：${this.currentEntry.name}`);
       return true;
@@ -250,9 +241,11 @@ export class FileViewer {
 
     switch (mode) {
       case "markdown":
-      case "mermaid":
         this.showMarkdown(content, resetScroll);
         this.currentState.svgState = undefined;
+        break;
+      case "mermaid":
+        this.showMermaid(content, resetScroll, options.svgState);
         break;
       case "svg":
         this.showSvg(content, options.svgState);
@@ -271,27 +264,103 @@ export class FileViewer {
   }
 
   private showMarkdown(content: string, resetScroll: boolean) {
-    const isMermaidFile = this.currentState?.mode === "mermaid";
-
     this.emptyPane.classList.add("hidden");
     this.svgPane.classList.add("hidden");
     this.markdownPane.classList.remove("hidden");
     this.deps.editor.value = content;
 
-    if (isMermaidFile) {
-      void this.renderMermaidPreview(content, resetScroll, { force: false });
-    } else {
-      this.renderMarkdownImmediate(content, resetScroll);
-    }
+    this.renderMarkdownImmediate(content, resetScroll);
 
     this.statusBar.setZoom("—");
     this.setViewerToolsVisible(true);
     this.applyMarkdownLayout();
     this.updateMarkdownStatus(content);
-    if (this.markdownMode === "edit" && !isMermaidFile) {
+    if (this.markdownMode === "edit") {
       this.syncPreviewScroll();
     }
     this.updateSaveButton();
+  }
+
+  private showMermaid(content: string, resetScroll: boolean, initialState?: SvgViewportState) {
+    this.deps.editor.value = content;
+    this.setViewerToolsVisible(true);
+    this.applyMarkdownLayout();
+
+    if (this.markdownMode === "edit") {
+      this.prepareMermaidEditor(resetScroll);
+      this.statusBar.setZoom("—");
+      this.updateMarkdownStatus(content);
+      this.updateSaveButton();
+      return;
+    }
+
+    this.prepareMermaidPreview();
+
+    if (this.lastMermaidSvg) {
+      try {
+        const { sizeKb, dimensionInfo } = this.loadSvgIntoViewport(
+          this.lastMermaidSvg,
+          initialState ?? this.currentState?.svgState,
+        );
+        if (this.currentState) {
+          this.currentState.svgState = this.svgViewport.getState();
+        }
+        let info = `Mermaid • 预览模式 • ${dimensionInfo} • ${sizeKb} KB`;
+        if (this.lastMermaidFromCache) {
+          info += " • 缓存";
+        }
+        if (this.mermaidPreviewStale) {
+          info += " • 预览待更新";
+        }
+        this.statusBar.setInfo(info);
+      } catch (error) {
+        console.error("加载缓存的 Mermaid SVG 失败", error);
+        this.statusBar.setInfo("Mermaid • 预览模式 • 等待渲染");
+      }
+    } else {
+      this.statusBar.setInfo("Mermaid • 预览模式 • 等待渲染");
+    }
+
+    void this.renderMermaidPreview(content, initialState ?? this.currentState?.svgState, {
+      force: !this.lastMermaidSvg || this.mermaidPreviewStale,
+    });
+    this.updateMarkdownStatus(content);
+    this.updateSaveButton();
+  }
+
+  private prepareMermaidEditor(resetScroll: boolean) {
+    this.emptyPane.classList.add("hidden");
+    this.svgPane.classList.add("hidden");
+    this.markdownPane.classList.remove("hidden");
+
+    const hasSvg = Boolean(this.lastMermaidSvg);
+    const note = this.mermaidPreviewStale
+      ? "内容已修改，保存后更新预览。"
+      : "切换到预览模式可使用缩放与平移功能。";
+
+    if (hasSvg) {
+      this.markdownPane.innerHTML = `
+        <div class="mermaid-editor-note">${note}</div>
+        <div class="mermaid-editor-preview">${this.lastMermaidSvg ?? ""}</div>
+      `;
+    } else {
+      this.markdownPane.innerHTML = `<p class="mermaid-editor-note">${note}</p>`;
+    }
+
+    if (resetScroll) {
+      this.markdownPane.scrollTo({ top: 0 });
+    }
+  }
+
+  private prepareMermaidPreview() {
+    this.emptyPane.classList.add("hidden");
+    this.markdownPane.classList.add("hidden");
+    this.svgPane.classList.remove("hidden");
+    this.deps.editorPane.classList.add("hidden");
+    this.deps.editorPane.setAttribute("hidden", "");
+    this.deps.editorPane.style.display = "none";
+    this.deps.editorPane.setAttribute("aria-hidden", "true");
+    this.deps.viewerArea.classList.remove("editing");
   }
 
   private showSvg(content: string, initialState?: SvgViewportState) {
@@ -307,21 +376,7 @@ export class FileViewer {
     this.updateSaveButton();
 
     try {
-      this.svgViewport.loadSvg(content, initialState);
-      const sizeKb = (content.length / 1024).toFixed(1);
-      let dimensionInfo = "尺寸未知";
-      const baseBox = this.svgViewport.getBaseViewBox();
-      if (baseBox) {
-        dimensionInfo = `${Math.round(baseBox.width)} × ${Math.round(baseBox.height)}`;
-      } else {
-        const svgElement = this.svgViewport.getSvgElement();
-        if (svgElement) {
-          const viewBox = svgElement.viewBox?.baseVal;
-          if (viewBox && viewBox.width && viewBox.height) {
-            dimensionInfo = `${Math.round(viewBox.width)} × ${Math.round(viewBox.height)}`;
-          }
-        }
-      }
+      const { sizeKb, dimensionInfo } = this.loadSvgIntoViewport(content, initialState);
       this.statusBar.setInfo(`SVG • ${dimensionInfo} • ${sizeKb} KB`);
     } catch (error) {
       console.error(error);
@@ -329,6 +384,25 @@ export class FileViewer {
       this.showUnsupported();
       return;
     }
+  }
+
+  private loadSvgIntoViewport(svg: string, initialState?: SvgViewportState) {
+    this.svgViewport.loadSvg(svg, initialState);
+    const sizeKb = (svg.length / 1024).toFixed(1);
+    let dimensionInfo = "尺寸未知";
+    const baseBox = this.svgViewport.getBaseViewBox();
+    if (baseBox) {
+      dimensionInfo = `${Math.round(baseBox.width)} × ${Math.round(baseBox.height)}`;
+    } else {
+      const svgElement = this.svgViewport.getSvgElement();
+      if (svgElement) {
+        const viewBox = svgElement.viewBox?.baseVal;
+        if (viewBox && viewBox.width && viewBox.height) {
+          dimensionInfo = `${Math.round(viewBox.width)} × ${Math.round(viewBox.height)}`;
+        }
+      }
+    }
+    return { sizeKb, dimensionInfo };
   }
 
   private showUnsupported() {
@@ -377,61 +451,24 @@ export class FileViewer {
     this.lastMermaidFromCache = false;
     this.mermaidPreviewStale = false;
   }
-
-  private escapeHtml(value: string) {
-    return value
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-  }
-
-  private updateMermaidView(state: MermaidViewState, options: { svg?: string | null; message?: string } = {}) {
-    const { svg = null, message } = options;
-    const container = document.createElement("div");
-    container.className = `mermaid-preview mermaid-${state}`;
-
-    const svgHolder = document.createElement("div");
-    svgHolder.className = "mermaid-preview-svg";
-    if (svg) {
-      svgHolder.innerHTML = svg;
-      svgHolder.classList.remove("mermaid-preview-empty");
-    } else {
-      svgHolder.innerHTML = "";
-      svgHolder.classList.add("mermaid-preview-empty");
-    }
-    container.appendChild(svgHolder);
-
-    if (message) {
-      const messageEl = document.createElement("div");
-      messageEl.className = "mermaid-preview-message";
-      messageEl.innerHTML = this.escapeHtml(message).replace(/\r?\n/g, "<br />");
-      container.appendChild(messageEl);
-    }
-
-    this.markdownPane.replaceChildren(container);
-  }
-
-  private async renderMermaidPreview(content: string, resetScroll: boolean, options: { force?: boolean } = {}) {
+  private async renderMermaidPreview(
+    content: string,
+    initialState?: SvgViewportState,
+    options: { force?: boolean } = {},
+  ) {
     if (!this.currentEntry || this.currentState?.mode !== "mermaid") {
       return;
     }
 
     if (this.mermaidPreviewStale && !options.force) {
-      this.updateMermaidView("stale", {
-        svg: this.lastMermaidSvg,
-        message: "内容已修改，保存后更新预览",
-      });
       this.updateMarkdownStatus(content);
       return;
     }
 
     const token = ++this.mermaidRenderToken;
     const workspaceRoot = this.getWorkspaceRoot();
-    const loadingMessage = this.lastMermaidSvg ? "正在更新预览…" : "正在生成预览…";
-    this.updateMermaidView("loading", {
-      svg: this.lastMermaidSvg,
-      message: loadingMessage,
-    });
+    const modeLabel = this.markdownMode === "edit" ? "编辑模式" : "预览模式";
+    this.statusBar.setInfo(`Mermaid • ${modeLabel} • 正在生成…`);
 
     try {
       const result = await invoke<MermaidPreviewResponse>("render_mermaid_svg", {
@@ -444,21 +481,39 @@ export class FileViewer {
       this.lastMermaidSvg = result.svg;
       this.lastMermaidFromCache = result.fromCache;
       this.mermaidPreviewStale = false;
-      this.updateMermaidView("ready", { svg: result.svg });
-      if (resetScroll) {
-        this.markdownPane.scrollTo({ top: 0 });
+
+      if (this.markdownMode === "preview") {
+        const { sizeKb, dimensionInfo } = this.loadSvgIntoViewport(
+          result.svg,
+          initialState ?? this.currentState?.svgState,
+        );
+        if (this.currentState) {
+          this.currentState.svgState = this.svgViewport.getState();
+        }
+        let info = `Mermaid • 预览模式 • ${dimensionInfo} • ${sizeKb} KB`;
+        if (result.fromCache) {
+          info += " • 缓存";
+        }
+        this.statusBar.setInfo(info);
+      } else {
+        let info = "Mermaid • 编辑模式 • 已更新";
+        if (result.fromCache) {
+          info += " • 缓存";
+        }
+        this.statusBar.setInfo(info);
+        this.prepareMermaidEditor(false);
       }
+
       this.updateMarkdownStatus(content);
     } catch (error) {
       if (token !== this.mermaidRenderToken) {
         return;
       }
       const message = (error as Error).message ?? `${error}`;
-      this.updateMermaidView("error", {
-        svg: this.lastMermaidSvg,
-        message,
-      });
+      this.mermaidPreviewStale = true;
       this.notifier.show(`Mermaid 预览失败：${message}`);
+      const failedLabel = this.markdownMode === "edit" ? "编辑模式" : "预览模式";
+      this.statusBar.setInfo(`Mermaid • ${failedLabel} • 渲染失败`);
       this.updateMarkdownStatus(content);
     }
   }
@@ -471,10 +526,11 @@ export class FileViewer {
       this.mermaidRenderToken += 1;
     }
     this.mermaidPreviewStale = true;
-    this.updateMermaidView("stale", {
-      svg: this.lastMermaidSvg,
-      message: "内容已修改，保存后更新预览",
-    });
+    const modeLabel = this.markdownMode === "edit" ? "编辑模式" : "预览模式";
+    this.statusBar.setInfo(`Mermaid • ${modeLabel} • 预览待更新`);
+    if (this.markdownMode === "edit") {
+      this.prepareMermaidEditor(false);
+    }
     this.updateMarkdownStatus(this.currentState.content);
   }
 
@@ -520,9 +576,7 @@ export class FileViewer {
     const mode = this.currentState.mode;
     this.currentState = { mode, content: value };
     this.deps.onStateChange(this.currentEntry, this.currentState);
-    if (mode === "mermaid") {
-      this.markMermaidPreviewStale();
-    } else {
+    if (mode !== "mermaid") {
       this.schedulePreviewUpdate(value);
     }
     this.updateMarkdownStatus(value);
@@ -591,7 +645,11 @@ export class FileViewer {
   }
 
   private onSvgViewportChange(state: SvgViewportState) {
-    if (!this.currentEntry || !this.currentState || this.currentState.mode !== "svg") {
+    if (
+      !this.currentEntry ||
+      !this.currentState ||
+      (this.currentState.mode !== "svg" && this.currentState.mode !== "mermaid")
+    ) {
       return;
     }
 
@@ -625,12 +683,10 @@ export class FileViewer {
     }
     this.dirty = nextDirty;
     if (this.currentState?.mode === "mermaid") {
-      this.mermaidPreviewStale = nextDirty;
       if (nextDirty) {
-        this.updateMermaidView("stale", {
-          svg: this.lastMermaidSvg,
-          message: "内容已修改，保存后更新预览",
-        });
+        this.markMermaidPreviewStale();
+      } else {
+        this.mermaidPreviewStale = false;
       }
     }
     if (notify) {
@@ -718,8 +774,115 @@ function renderMarkdown(markdown: string) {
     codeLang = "";
   };
 
-  for (const rawLine of lines) {
+  const pipePlaceholder = "\u0000PIPE\u0000";
+
+  const normalizeTableRow = (row: string) => {
+    let trimmed = row.trim();
+    if (trimmed.startsWith("|")) {
+      trimmed = trimmed.slice(1);
+    }
+    if (trimmed.endsWith("|")) {
+      trimmed = trimmed.slice(0, -1);
+    }
+    return trimmed;
+  };
+
+  const splitTableCells = (row: string) => {
+    const normalized = normalizeTableRow(row);
+    if (!normalized) {
+      return [];
+    }
+    const escaped = normalized.replace(/\\\|/g, pipePlaceholder);
+    return escaped.split("|").map((cell) => cell.split(pipePlaceholder).join("|").trim());
+  };
+
+  const isAlignmentSpec = (spec: string) => /^:?-{3,}:?$/.test(spec.trim());
+
+  const alignmentOf = (spec: string) => {
+    const trimmed = spec.trim();
+    const left = trimmed.startsWith(":");
+    const right = trimmed.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    return "left";
+  };
+
+  const isTableRow = (row: string) => {
+    const trimmed = row.trim();
+    if (!trimmed || !trimmed.includes("|")) {
+      return false;
+    }
+    if (/^\s*```/.test(trimmed) || /^\s*~~~/.test(trimmed)) {
+      return false;
+    }
+    return true;
+  };
+
+  const tryParseTable = (startIndex: number) => {
+    if (startIndex + 1 >= lines.length) {
+      return null;
+    }
+
+    const headerLine = lines[startIndex];
+    const separatorLine = lines[startIndex + 1];
+    if (!isTableRow(headerLine) || !isTableRow(separatorLine)) {
+      return null;
+    }
+
+    const headerCells = splitTableCells(headerLine);
+    const separatorCells = splitTableCells(separatorLine);
+    if (!headerCells.length || headerCells.length !== separatorCells.length) {
+      return null;
+    }
+
+    if (!separatorCells.every((cell) => isAlignmentSpec(cell))) {
+      return null;
+    }
+
+    const aligns = separatorCells.map(alignmentOf);
+    const bodyRows: string[][] = [];
+    let index = startIndex + 2;
+    while (index < lines.length && isTableRow(lines[index])) {
+      const cells = splitTableCells(lines[index]);
+      if (!cells.length) {
+        break;
+      }
+      bodyRows.push(cells);
+      index += 1;
+    }
+
+    const thead = `<thead><tr>${headerCells
+      .map((cell, cellIndex) => `<th align="${aligns[cellIndex] ?? "left"}">${parseInline(cell)}</th>`)
+      .join("")}</tr></thead>`;
+
+    const tbodyRows = bodyRows
+      .map((row) => {
+        const cells = headerCells.map((_, cellIndex) => row[cellIndex] ?? "");
+        const tds = cells
+          .map((cell, cellIndex) => `<td align="${aligns[cellIndex] ?? "left"}">${parseInline(cell)}</td>`)
+          .join("");
+        return `<tr>${tds}</tr>`;
+      })
+      .join("");
+
+    const htmlTable = `<table class="md-table">${thead}<tbody>${tbodyRows}</tbody></table>`;
+    return { html: htmlTable, nextIndex: index };
+  };
+
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index];
     const line = rawLine.trimEnd();
+
+    if (!inCodeBlock) {
+      const table = tryParseTable(index);
+      if (table) {
+        closeParagraph();
+        closeList();
+        html += table.html;
+        index = table.nextIndex - 1;
+        continue;
+      }
+    }
 
     if (line.startsWith("```") || line.startsWith("~~~")) {
       const fenceLang = line.slice(3).trim();

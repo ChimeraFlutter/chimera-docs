@@ -2,20 +2,21 @@ import { bindCopyablePath } from "../ui/bindCopyablePath";
 import type { DomRefs } from "../ui/domRefs";
 import type { Services } from "./setupServices";
 import type { WorkspaceState } from "./setupWorkspaceState";
-import type { FolderPickerSetup } from "./setupFolderPicker";
 import type { Notification } from "../ui/notification";
+import type { StartupScreen } from "../ui/startupScreen";
 import { writeClipboardText } from "../core/services/clipboard";
 
 export function setupBindings(
   dom: DomRefs,
   services: Services,
   workspace: WorkspaceState,
-  folderPicker: FolderPickerSetup,
   notifier: Notification,
+  startupScreen: StartupScreen,
 ) {
   if (dom.openFolderBtn) {
     dom.openFolderBtn.addEventListener("click", () => {
-      void folderPicker.selectAndOpenFolder();
+      startupScreen.show();
+      void startupScreen.refreshHistory();
     });
   }
 

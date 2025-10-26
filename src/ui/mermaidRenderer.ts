@@ -4,6 +4,34 @@ export class MermaidRenderer {
   private loadPromise: Promise<any> | null = null;
   private idSeed = 0;
   private loadFailed = false;
+  private imageMenu: HTMLDivElement | null = null;
+  private imageMenuButton: HTMLButtonElement | null = null;
+  private imageMenuVisible = false;
+  private imageMenuSvg: string | null = null;
+  private handleImageMenuPointerDown = (event: PointerEvent) => {
+    if (!this.imageMenu || !this.imageMenuVisible) {
+      return;
+    }
+    if (this.imageMenu.contains(event.target as Node)) {
+      return;
+    }
+    this.hideImageMenu();
+  };
+  private handleImageMenuKeydown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      this.hideImageMenu();
+    }
+  };
+  private handleImageMenuBlur = () => {
+    this.hideImageMenu();
+  };
+  private handleImageMenuResize = () => {
+    this.hideImageMenu();
+  };
+  private handleImageMenuScroll = () => {
+    this.hideImageMenu();
+  };
 
   constructor(private notify: Notification) {}
 
@@ -173,6 +201,112 @@ export class MermaidRenderer {
       },
       { once: true },
     );
+    img.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.showImageContextMenu(event, svg);
+    });
     return img;
+  }
+
+  private showImageContextMenu(event: MouseEvent, svg: string) {
+    const menu = this.ensureImageMenu();
+    this.hideImageMenu();
+    this.imageMenuSvg = svg;
+    this.imageMenuVisible = true;
+    menu.hidden = false;
+    menu.dataset.visible = "true";
+    menu.setAttribute("aria-hidden", "false");
+    menu.style.visibility = "hidden";
+    const { innerWidth, innerHeight } = window;
+    const margin = 8;
+    let posX = event.clientX;
+    let posY = event.clientY;
+    const rect = menu.getBoundingClientRect();
+    if (posX + rect.width + margin > innerWidth) {
+      posX = Math.max(margin, innerWidth - rect.width - margin);
+    }
+    if (posY + rect.height + margin > innerHeight) {
+      posY = Math.max(margin, innerHeight - rect.height - margin);
+    }
+    menu.style.left = `${posX}px`;
+    menu.style.top = `${posY}px`;
+    menu.style.visibility = "visible";
+    window.requestAnimationFrame(() => {
+      this.imageMenuButton?.focus();
+    });
+    document.addEventListener("pointerdown", this.handleImageMenuPointerDown, true);
+    document.addEventListener("keydown", this.handleImageMenuKeydown);
+    window.addEventListener("blur", this.handleImageMenuBlur);
+    window.addEventListener("resize", this.handleImageMenuResize);
+    window.addEventListener("scroll", this.handleImageMenuScroll, true);
+  }
+
+  private ensureImageMenu() {
+    if (this.imageMenu && this.imageMenuButton) {
+      return this.imageMenu;
+    }
+    const element = document.createElement("div");
+    element.className = "mermaid-context-menu";
+    element.setAttribute("role", "menu");
+    element.hidden = true;
+    element.dataset.visible = "false";
+    element.setAttribute("aria-hidden", "true");
+    element.innerHTML = `
+      <button type="button" class="mermaid-context-item" data-action="open-tab" role="menuitem">
+        Open Image in New Tab
+      </button>
+    `;
+    element.addEventListener("pointerdown", (menuEvent) => {
+      menuEvent.stopPropagation();
+    });
+    element.addEventListener("contextmenu", (menuEvent) => {
+      menuEvent.preventDefault();
+    });
+    document.body.appendChild(element);
+    const button = element.querySelector<HTMLButtonElement>('[data-action="open-tab"]');
+    if (!button) {
+      throw new Error("未能初始化 Mermaid 图表上下文菜单");
+    }
+    button.addEventListener("click", () => {
+      if (this.imageMenuSvg) {
+        this.openImageInNewTab(this.imageMenuSvg);
+      }
+      this.hideImageMenu();
+    });
+    this.imageMenu = element;
+    this.imageMenuButton = button;
+    return element;
+  }
+
+  private hideImageMenu() {
+    if (!this.imageMenu || !this.imageMenuVisible) {
+      return;
+    }
+    this.imageMenuVisible = false;
+    this.imageMenuSvg = null;
+    this.imageMenu.dataset.visible = "false";
+    this.imageMenu.hidden = true;
+    this.imageMenu.style.visibility = "hidden";
+    this.imageMenu.setAttribute("aria-hidden", "true");
+    document.removeEventListener("pointerdown", this.handleImageMenuPointerDown, true);
+    document.removeEventListener("keydown", this.handleImageMenuKeydown);
+    window.removeEventListener("blur", this.handleImageMenuBlur);
+    window.removeEventListener("resize", this.handleImageMenuResize);
+    window.removeEventListener("scroll", this.handleImageMenuScroll, true);
+  }
+
+  private openImageInNewTab(svg: string) {
+    const blob = new Blob([svg], { type: "image/svg+xml" });
+    const blobUrl = URL.createObjectURL(blob);
+    const opened = window.open(blobUrl, "_blank", "noopener,noreferrer");
+    if (!opened) {
+      this.notify.show("无法在新标签页中打开图像，可能被拦截。");
+      URL.revokeObjectURL(blobUrl);
+      return;
+    }
+    window.setTimeout(() => {
+      URL.revokeObjectURL(blobUrl);
+    }, 60_000);
   }
 }

@@ -223,6 +223,46 @@
   border-radius: 4px;
 }
 
+#markdown-viewer .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.25rem 0;
+  font-size: 0.95rem;
+  color: #e9ecf9;
+  background: rgba(16, 19, 27, 0.92);
+  table-layout: auto;
+}
+
+#markdown-viewer .md-table th,
+#markdown-viewer .md-table td {
+  border: 1px solid rgba(128, 164, 255, 0.3);
+  padding: 0.65rem 0.75rem;
+  vertical-align: middle;
+}
+
+#markdown-viewer .md-table thead th {
+  font-weight: 600;
+  background: rgba(128, 164, 255, 0.16);
+  color: #ffffff;
+}
+
+#markdown-viewer .md-table tbody tr:nth-child(odd) td {
+  background: rgba(128, 164, 255, 0.08);
+}
+
+#markdown-viewer .md-table tbody tr:nth-child(even) td {
+  background: rgba(128, 164, 255, 0.04);
+}
+
+#markdown-viewer .md-table tbody tr:hover td {
+  background: rgba(128, 164, 255, 0.18);
+}
+
+#markdown-viewer svg,
+#markdown-viewer img[src$=".svg"] {
+  background: #ffffff;
+}
+
 #svg-viewer {
   padding: 0;
   overflow: hidden;
@@ -232,7 +272,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: radial-gradient(circle at top left, #1f273a, #10121a 65%);
+  background: #ffffff;
   cursor: grab;
   z-index: 0;
 }
@@ -275,75 +315,27 @@
   pointer-events: none;
 }
 
-.mermaid-preview {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1rem;
-  color: #dbe3ff;
+.mermaid-editor-note {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  background: rgba(128, 146, 204, 0.12);
+  color: #9da9c9;
+  font-size: 0.9rem;
   text-align: center;
 }
 
-.mermaid-preview.mermaid-ready,
-.mermaid-preview.mermaid-error,
-.mermaid-preview.mermaid-stale {
-  align-items: stretch;
-  justify-content: flex-start;
+.mermaid-editor-preview {
+  border: 1px dashed rgba(128, 146, 204, 0.3);
+  border-radius: 8px;
+  padding: 1rem;
+  background: rgba(14, 18, 30, 0.6);
 }
 
-.mermaid-preview-svg {
-  width: 100%;
-  overflow: auto;
-  max-height: inherit;
-}
-
-.mermaid-preview-svg svg {
+.mermaid-editor-preview svg {
+  display: block;
   width: 100%;
   height: auto;
-  display: block;
-}
-
-.mermaid-preview-svg.mermaid-preview-empty {
-  border: 1px dashed rgba(128, 146, 204, 0.35);
-  border-radius: 8px;
-  padding: 2rem;
-  color: #7b86a8;
-}
-
-.mermaid-preview-message {
-  font-size: 0.92rem;
-  line-height: 1.5;
-  color: #9da9c9;
-  max-width: 28rem;
-}
-
-.mermaid-preview.mermaid-loading .mermaid-preview-message::before {
-  content: "";
-  display: inline-block;
-  width: 1.05rem;
-  height: 1.05rem;
-  border-radius: 50%;
-  border: 2px solid rgba(128, 146, 204, 0.2);
-  border-top-color: #8092cc;
-  margin-right: 0.45rem;
-  vertical-align: middle;
-  animation: mermaid-spin 1s linear infinite;
-}
-
-.mermaid-preview.mermaid-error .mermaid-preview-message {
-  color: #ff8f9b;
-}
-
-.mermaid-preview.mermaid-stale .mermaid-preview-message {
-  color: #e3d28f;
-}
-
-@keyframes mermaid-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .mermaid-wrapper {

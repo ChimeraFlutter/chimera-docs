@@ -112,6 +112,13 @@
   z-index: 0;
 }
 
+.tree-node span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
 .tree-node:focus-visible {
   outline: 1px solid #3d6df2;
 }
@@ -161,9 +168,7 @@
 }
 
 .tree-children {
-  margin-left: 1.25rem;
   border-left: 1px solid rgba(255, 255, 255, 0.05);
-  padding-left: 0.75rem;
 }
 
 .tree-children.hidden {

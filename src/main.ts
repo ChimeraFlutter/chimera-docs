@@ -23,8 +23,14 @@ const folderPicker = setupFolderPicker(workspace, notifications.notify);
 
 const sidebarController = setupSidebarControls(dom);
 setupSidebarResize(dom, sidebarController);
-setupStartupScreen(dom, services, workspace, notifications.notifier, folderPicker.selectAndOpenFolder);
-setupBindings(dom, services, workspace, folderPicker, notifications.notifier);
+const { startupScreen } = setupStartupScreen(
+  dom,
+  services,
+  workspace,
+  notifications.notifier,
+  folderPicker.selectAndOpenFolder,
+);
+setupBindings(dom, services, workspace, notifications.notifier, startupScreen);
 setupKeyboardShortcuts(services);
 setupDragAndDrop(dom, workspace, notifications.notify);
 setupGlobalGuards(services);
