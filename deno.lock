@@ -4,6 +4,8 @@
     "npm:@tauri-apps/api@2": "2.8.0",
     "npm:@tauri-apps/cli@2": "2.8.4",
     "npm:@tauri-apps/plugin-opener@2": "2.5.0",
+    "npm:@types/prismjs@^1.26.4": "1.26.5",
+    "npm:prismjs@^1.30.0": "1.30.0",
     "npm:typescript@~5.6.2": "5.6.3",
     "npm:vite@^6.0.3": "6.4.0_picomatch@4.0.3"
   },
@@ -395,6 +397,10 @@
       "integrity": "sha512-dWHzHa2WqEXI/O1E9OjrocMTKJl2mSrEolh1Iomrv6U+JuNwaHXsXx9bLu5gG7BUWFIN0skIQJQ/L1rIex4X6w==",
       "tarball": "https://omp-npm.acewill.net/@types%2festree/-/estree-1.0.8.tgz"
     },
+    "@types/prismjs@1.26.5": {
+      "integrity": "sha512-AUZTa7hQ2KY5L7AmtSiqxlhWxb4ina0yd8hNbl4TWuqnv/pFP0nDMb3YrfSBf4hJVGLh2YEIBfKaBW/9UEl6IQ==",
+      "tarball": "https://omp-npm.acewill.net/@types%2fprismjs/-/prismjs-1.26.5.tgz"
+    },
     "esbuild@0.25.11": {
       "integrity": "sha512-KohQwyzrKTQmhXDW1PjCv3Tyspn9n5GcY2RTDqeORIdIJY8yKIF7sTSopFmn/wpMPW4rdPXI0UE5LJLuq3bx0Q==",
       "optionalDependencies": [
@@ -466,6 +472,10 @@
         "source-map-js"
       ],
       "tarball": "https://omp-npm.acewill.net/postcss/-/postcss-8.5.6.tgz"
+    },
+    "prismjs@1.30.0": {
+      "integrity": "sha512-DEvV2ZF2r2/63V+tK8hQvrR2ZGn10srHbXviTlcv7Kpzw8jWiNTqbVgjO3IY8RxrrOUF8VPMQQFysYYYv0YZxw==",
+      "tarball": "https://omp-npm.acewill.net/prismjs/-/prismjs-1.30.0.tgz"
     },
     "rollup@4.52.5": {
       "integrity": "sha512-3GuObel8h7Kqdjt0gxkEzaifHTqLVW56Y/bjN7PSQtkKr0w3V/QYSdt6QWYtd7A1xUtYQigtdUfgj1RvWVtorw==",
@@ -540,6 +550,8 @@
         "npm:@tauri-apps/api@2",
         "npm:@tauri-apps/cli@2",
         "npm:@tauri-apps/plugin-opener@2",
+        "npm:@types/prismjs@^1.26.4",
+        "npm:prismjs@^1.30.0",
         "npm:typescript@~5.6.2",
         "npm:vite@^6.0.3"
       ]

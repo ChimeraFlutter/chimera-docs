@@ -275,6 +275,155 @@ fn render_mermaid_svg_sync(
     })
 }
 
+fn render_mermaid_from_content_sync(
+    content: String,
+    file_path: Option<String>,
+    workspace_root: Option<PathBuf>,
+) -> Result<MermaidRenderResult, String> {
+    // 计算内容哈希用于缓存
+    let content_bytes = content.as_bytes();
+    let content_hash = md5_hex_bytes(content_bytes);
+
+    // 使用文件路径或内容哈希来生成缓存键
+    let cache_key = if let Some(ref path) = file_path {
+        let normalized_path = path.replace('\\', "/");
+        format!("content-{}-{}", md5_hex_str(&normalized_path), &content_hash[..16])
+    } else {
+        format!("content-{}", &content_hash[..16])
+    };
+
+    let workspace_root_ref = workspace_root.as_ref().map(PathBuf::as_path);
+    let cache_dir = if let Some(ref path) = file_path {
+        let path_buf = PathBuf::from(path);
+        mermaid_cache_directory(&path_buf, workspace_root_ref)?
+    } else {
+        // 如果没有文件路径，使用默认缓存目录
+        let default_cache_dir = get_default_mermaid_cache_dir()?;
+        fs::create_dir_all(&default_cache_dir).map_err(|err| format!("创建缓存目录失败：{}", err))?;
+        default_cache_dir
+    };
+
+    let svg_path = cache_dir.join(format!("{}.svg", cache_key));
+    let meta_path = cache_dir.join(format!("{}.json", cache_key));
+
+    // 检查缓存
+    if let Some(metadata) = read_mermaid_cache_metadata(&meta_path)? {
+        if metadata.content_hash == content_hash && metadata.error.is_none() && svg_path.exists() {
+            let svg = fs::read_to_string(&svg_path)
+                .map_err(|err| format!("读取缓存 SVG 失败：{}", err))?;
+            return Ok(MermaidRenderResult {
+                svg,
+                cache_path: svg_path.to_string_lossy().to_string(),
+                from_cache: true,
+            });
+        }
+    }
+
+    // 检查 mmdc 命令
+    let mmdc_path = which("mmdc").map_err(|_| {
+        "未检测到 mmdc 命令。请先安装 @mermaid-js/mermaid-cli（npm install -g @mermaid-js/mermaid-cli）。".to_string()
+    })?;
+
+    let version_output = Command::new(&mmdc_path)
+        .arg("--version")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    // 创建临时文件用于渲染
+    let temp_dir = std::env::temp_dir();
+    let temp_file = temp_dir.join(format!("mermaid_temp_{}.mmd", cache_key));
+
+    // 写入临时文件
+    fs::write(&temp_file, &content).map_err(|err| format!("写入临时文件失败：{}", err))?;
+
+    // 使用 mmdc 渲染
+    let command_output = Command::new(&mmdc_path)
+        .arg("-i")
+        .arg(&temp_file)
+        .arg("-o")
+        .arg(&svg_path)
+        .output()
+        .map_err(|err| format!("执行 mmdc 失败：{}", err))?;
+
+    // 清理临时文件
+    let _ = fs::remove_file(&temp_file);
+
+    if !command_output.status.success() {
+        let mut stderr = String::from_utf8_lossy(&command_output.stderr)
+            .trim()
+            .to_string();
+        if stderr.is_empty() {
+            stderr = "未知错误".to_string();
+        }
+        let metadata = MermaidCacheMetadata {
+            content_hash,
+            rendered_at: current_timestamp(),
+            mmdc_version: version_output,
+            error: Some(stderr.clone()),
+        };
+        let _ = write_mermaid_cache_metadata(&meta_path, &metadata);
+        return Err(format!("Mermaid 渲染失败：{}", stderr));
+    }
+
+    // 读取生成的 SVG
+    let svg = fs::read_to_string(&svg_path).map_err(|err| format!("读取生成的 SVG 失败：{}", err))?;
+
+    // 写入缓存元数据
+    let metadata = MermaidCacheMetadata {
+        content_hash,
+        rendered_at: current_timestamp(),
+        mmdc_version: version_output,
+        error: None,
+    };
+    write_mermaid_cache_metadata(&meta_path, &metadata)?;
+
+    Ok(MermaidRenderResult {
+        svg,
+        cache_path: svg_path.to_string_lossy().to_string(),
+        from_cache: false,
+    })
+}
+
+fn get_default_mermaid_cache_dir() -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量".to_string())?;
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("XDoc-Typora2")
+            .join("caches")
+            .join("mermaid"))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var("APPDATA").map_err(|_| "无法获取 APPDATA 环境变量".to_string())?;
+        Ok(PathBuf::from(appdata)
+            .join("XDoc-Typora2")
+            .join("caches")
+            .join("mermaid"))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量".to_string())?;
+        Ok(PathBuf::from(home)
+            .join(".config")
+            .join("xdoc-typora2")
+            .join("caches")
+            .join("mermaid"))
+    }
+}
+
+#[tauri::command]
+async fn check_mmdc_available() -> bool {
+    which("mmdc").is_ok()
+}
+
 #[tauri::command]
 async fn render_mermaid_svg(
     path: String,
@@ -290,6 +439,26 @@ async fn render_mermaid_svg(
     });
 
     tauri::async_runtime::spawn_blocking(move || render_mermaid_svg_sync(PathBuf::from(path), root))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn render_mermaid_from_content(
+    content: String,
+    file_path: Option<String>,
+    workspace_root: Option<String>,
+) -> Result<MermaidRenderResult, String> {
+    let root = workspace_root.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        }
+    });
+
+    tauri::async_runtime::spawn_blocking(move || render_mermaid_from_content_sync(content, file_path, root))
         .await
         .map_err(|err| err.to_string())?
 }
@@ -643,7 +812,9 @@ pub fn run() {
             path_info,
             load_history,
             save_history,
-            render_mermaid_svg
+            render_mermaid_svg,
+            render_mermaid_from_content,
+            check_mmdc_available
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

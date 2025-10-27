@@ -1,13 +1,17 @@
 import type { Notification } from "./notification";
+import type { FsEntry, ViewerState, MermaidPreviewResponse } from "../core/types";
+import type { TabManager } from "./tabs/TabManager";
+import { invoke } from "@tauri-apps/api/core";
 
 export class MermaidRenderer {
-  private loadPromise: Promise<any> | null = null;
-  private idSeed = 0;
   private loadFailed = false;
   private imageMenu: HTMLDivElement | null = null;
   private imageMenuButton: HTMLButtonElement | null = null;
   private imageMenuVisible = false;
   private imageMenuSvg: string | null = null;
+  private currentFilePath: string | null = null;
+  private renderDebounceTimer: number | null = null;
+  private renderQueue: Set<HTMLElement> = new Set();
   private handleImageMenuPointerDown = (event: PointerEvent) => {
     if (!this.imageMenu || !this.imageMenuVisible) {
       return;
@@ -33,9 +37,42 @@ export class MermaidRenderer {
     this.hideImageMenu();
   };
 
-  constructor(private notify: Notification) {}
+  constructor(
+    private notify: Notification,
+    private tabManager?: TabManager,
+  ) {}
+
+  setTabManager(tabManager: TabManager) {
+    this.tabManager = tabManager;
+  }
+
+  setCurrentFilePath(path: string | null) {
+    this.currentFilePath = path;
+  }
+
+  destroy() {
+    // 清理防抖定时器
+    if (this.renderDebounceTimer !== null) {
+      clearTimeout(this.renderDebounceTimer);
+      this.renderDebounceTimer = null;
+    }
+
+    // 清理渲染队列
+    this.renderQueue.clear();
+
+    // 清理右键菜单
+    this.hideImageMenu();
+    this.imageMenu = null;
+    this.imageMenuButton = null;
+    this.imageMenuSvg = null;
+  }
 
   async render(container: HTMLElement) {
+    // 清除之前的防抖定时器
+    if (this.renderDebounceTimer !== null) {
+      clearTimeout(this.renderDebounceTimer);
+    }
+
     const blocks = Array.from(container.querySelectorAll<HTMLElement>("pre[data-mermaid]"));
     if (blocks.length === 0) {
       return;
@@ -47,45 +84,26 @@ export class MermaidRenderer {
       return;
     }
 
-    let mermaidApi: any;
-    try {
-      mermaidApi = await this.ensureMermaid();
-    } catch (error) {
-      console.error("Mermaid 库加载失败", error);
-      this.showLoadErrorOnce();
-      for (const wrapper of renderable) {
-        this.showError(wrapper, "Mermaid 库加载失败", () => {
-          void this.retryWrapper(wrapper);
-        });
-      }
-      return;
+    // 将需要渲染的元素添加到队列
+    for (const wrapper of renderable) {
+      this.renderQueue.add(wrapper);
     }
 
-    for (const wrapper of renderable) {
-      await this.renderWithApi(wrapper, mermaidApi);
-    }
+    // 防抖渲染：等待 300ms 后执行实际渲染
+    this.renderDebounceTimer = window.setTimeout(async () => {
+      await this.processRenderQueue();
+      this.renderDebounceTimer = null;
+    }, 300);
   }
 
-  private async ensureMermaid(): Promise<any> {
-    if (!this.loadPromise) {
-      this.loadPromise = (async () => {
-        const module = await import(/* @vite-ignore */ "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs");
-        const api = module.default ?? module;
-        if (api && typeof api.initialize === "function") {
-          api.initialize({
-            startOnLoad: false,
-            securityLevel: "strict",
-            theme: "dark",
-          });
-        }
-        return api;
-      })();
-    }
+  private async ensureMermaid(): Promise<boolean> {
+    // 检查 mmdc 是否可用
     try {
-      return await this.loadPromise;
+      await invoke<boolean>("check_mmdc_available");
+      return true;
     } catch (error) {
-      this.loadPromise = null;
-      throw error;
+      console.error("mmdc 不可用", error);
+      return false;
     }
   }
 
@@ -94,7 +112,7 @@ export class MermaidRenderer {
       return;
     }
     this.loadFailed = true;
-    this.notify.show("Mermaid 加载失败，请检查网络连接");
+    this.notify.show("Mermaid 渲染工具不可用，请先安装 @mermaid-js/mermaid-cli");
   }
 
   private prepareWrapper(block: HTMLElement) {
@@ -113,7 +131,7 @@ export class MermaidRenderer {
     return wrapper;
   }
 
-  private async renderWithApi(wrapper: HTMLElement, api: any) {
+  private async renderWithApi(wrapper: HTMLElement) {
     const source = wrapper.dataset.source ?? "";
     if (!source) {
       return;
@@ -122,18 +140,77 @@ export class MermaidRenderer {
     wrapper.innerHTML = "";
     wrapper.classList.add("mermaid-rendering");
     try {
-      const id = `mermaid-${Date.now()}-${this.idSeed++}`;
-      const { svg } = await api.render(id, source);
+      const result = await invoke<MermaidPreviewResponse>("render_mermaid_from_content", {
+        content: source,
+        filePath: this.currentFilePath,
+        workspaceRoot: this.currentFilePath ? undefined : "", // 暂时不传工作区根目录
+      });
       wrapper.classList.remove("mermaid-rendering");
-      const image = this.createImageNode(svg);
+      const image = this.createImageNode(result.svg);
       wrapper.appendChild(image);
+
+      // 如果是从缓存加载的，显示提示
+      if (result.fromCache) {
+        this.notify.show("Mermaid 图表已从缓存加载");
+      }
     } catch (error) {
       wrapper.classList.remove("mermaid-rendering");
       console.error("Mermaid 渲染失败", error);
-      this.showError(wrapper, "Mermaid 渲染失败", () => {
+      const errorMessage = (error as Error).message ?? "未知错误";
+      this.showError(wrapper, `Mermaid 渲染失败: ${errorMessage}`, () => {
         void this.retryWrapper(wrapper);
       });
-      this.notify.show("Mermaid 渲染失败，请检查语法");
+      this.notify.show(`Mermaid 渲染失败: ${errorMessage}`);
+    }
+  }
+
+  private async processRenderQueue() {
+    if (this.renderQueue.size === 0) {
+      return;
+    }
+
+    const wrappers = Array.from(this.renderQueue);
+    this.renderQueue.clear();
+
+    let mmdcAvailable: boolean;
+    try {
+      mmdcAvailable = await this.ensureMermaid();
+    } catch (error) {
+      console.error("检查 mmdc 可用性失败", error);
+      mmdcAvailable = false;
+    }
+
+    if (!mmdcAvailable) {
+      this.showLoadErrorOnce();
+      for (const wrapper of wrappers) {
+        this.showError(wrapper, "未检测到 mmdc 命令。请先安装 @mermaid-js/mermaid-cli（npm install -g @mermaid-js/mermaid-cli）。", () => {
+          void this.retryWrapper(wrapper);
+        });
+      }
+      return;
+    }
+
+    // 批量渲染所有图表
+    await this.renderBatch(wrappers);
+  }
+
+  private async renderBatch(wrappers: HTMLElement[]) {
+    // 并行渲染所有图表以提高性能，但限制并发数量以避免资源过度消耗
+    const batchSize = 5; // 每批最多处理 5 个图表
+    const batches: HTMLElement[][] = [];
+
+    for (let i = 0; i < wrappers.length; i += batchSize) {
+      batches.push(wrappers.slice(i, i + batchSize));
+    }
+
+    for (const batch of batches) {
+      const renderPromises = batch.map(wrapper => this.renderWithApi(wrapper));
+      await Promise.allSettled(renderPromises);
+
+      // 在批次之间添加小延迟以减少系统负载
+      if (batches.indexOf(batch) < batches.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
     }
   }
 
@@ -142,18 +219,24 @@ export class MermaidRenderer {
     wrapper.classList.remove("mermaid-rendering");
     wrapper.classList.remove("mermaid-error-state");
     wrapper.classList.add("mermaid-rendering");
-    let mermaidApi: any;
+
+    let mmdcAvailable: boolean;
     try {
-      mermaidApi = await this.ensureMermaid();
+      mmdcAvailable = await this.ensureMermaid();
     } catch (error) {
-      console.error("Mermaid 库加载失败", error);
+      console.error("检查 mmdc 可用性失败", error);
+      mmdcAvailable = false;
+    }
+
+    if (!mmdcAvailable) {
       this.showLoadErrorOnce();
-      this.showError(wrapper, "Mermaid 库加载失败", () => {
+      this.showError(wrapper, "未检测到 mmdc 命令。请先安装 @mermaid-js/mermaid-cli（npm install -g @mermaid-js/mermaid-cli）。", () => {
         void this.retryWrapper(wrapper);
       });
       return;
     }
-    await this.renderWithApi(wrapper, mermaidApi);
+
+    await this.renderWithApi(wrapper);
   }
 
   private showError(wrapper: HTMLElement, message: string, retry?: () => void) {
@@ -206,6 +289,11 @@ export class MermaidRenderer {
       event.stopPropagation();
       this.showImageContextMenu(event, svg);
     });
+    img.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.handleImageDoubleClick(svg);
+    });
     return img;
   }
 
@@ -254,7 +342,7 @@ export class MermaidRenderer {
     element.setAttribute("aria-hidden", "true");
     element.innerHTML = `
       <button type="button" class="mermaid-context-item" data-action="open-tab" role="menuitem">
-        Open Image in New Tab
+        在新标签页中打开图像
       </button>
     `;
     element.addEventListener("pointerdown", (menuEvent) => {
@@ -268,9 +356,13 @@ export class MermaidRenderer {
     if (!button) {
       throw new Error("未能初始化 Mermaid 图表上下文菜单");
     }
-    button.addEventListener("click", () => {
+    button.addEventListener("click", async () => {
       if (this.imageMenuSvg) {
-        this.openImageInNewTab(this.imageMenuSvg);
+        if (this.tabManager) {
+          await this.openImageInEditorTab(this.imageMenuSvg);
+        } else {
+          this.openImageInNewTab(this.imageMenuSvg);
+        }
       }
       this.hideImageMenu();
     });
@@ -294,6 +386,54 @@ export class MermaidRenderer {
     window.removeEventListener("blur", this.handleImageMenuBlur);
     window.removeEventListener("resize", this.handleImageMenuResize);
     window.removeEventListener("scroll", this.handleImageMenuScroll, true);
+  }
+
+  private handleImageDoubleClick(svg: string) {
+    // 双击时直接打开，与右键菜单的"在新标签页中打开图像"行为一致
+    if (this.tabManager) {
+      void this.openImageInEditorTab(svg);
+    } else {
+      this.openImageInNewTab(svg);
+    }
+  }
+
+  private async openImageInEditorTab(svg: string) {
+    if (!this.tabManager) {
+      this.openImageInNewTab(svg);
+      return;
+    }
+
+    // 如果没有当前文件路径，回退到浏览器新标签页
+    if (!this.currentFilePath) {
+      this.openImageInNewTab(svg);
+      return;
+    }
+
+    try {
+      // 直接使用已经渲染好的 SVG 内容，创建虚拟文件条目
+      const fileName = `${this.currentFilePath.split('/').pop()?.replace(/\.[^/.]+$/, "") || 'mermaid-diagram'}_preview.svg`;
+
+      // 创建虚拟的 SVG 文件条目
+      const entry: FsEntry = {
+        name: fileName,
+        path: `memory://${fileName}`, // 使用内存路径
+        kind: "file",
+      };
+
+      // 创建 ViewerState
+      const viewerState: ViewerState = {
+        mode: "svg",
+        content: svg,
+      };
+
+      // 通过 TabManager 创建新标签页
+      this.tabManager.upsert(entry, viewerState);
+      this.notify.show("已在编辑器中打开 Mermaid 图表预览");
+    } catch (error) {
+      console.error("在编辑器中打开SVG失败:", error);
+      this.notify.show("在编辑器中打开失败，回退到浏览器打开");
+      this.openImageInNewTab(svg);
+    }
   }
 
   private openImageInNewTab(svg: string) {

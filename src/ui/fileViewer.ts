@@ -11,9 +11,18 @@ import { SvgViewport } from "./svgViewport";
 import { StatusBar } from "./statusBar";
 import type { Notification } from "./notification";
 import { isMarkdown, isMermaid, isSvg } from "../core/utils/fileType";
+import Prism from "prismjs";
+import "prismjs/themes/prism-okaidia.css";
+import "prismjs/plugins/toolbar/prism-toolbar.css";
+import "prismjs/plugins/line-numbers/prism-line-numbers.css";
+import "prismjs/plugins/toolbar/prism-toolbar";
+import "prismjs/plugins/copy-to-clipboard/prism-copy-to-clipboard";
+import "prismjs/plugins/line-numbers/prism-line-numbers";
+import "prismjs/components/prism-java";
 
 export interface MermaidRendererLike {
   render(container: HTMLElement): Promise<void>;
+  setCurrentFilePath(path: string | null): void;
 }
 
 export class FileViewer {
@@ -427,9 +436,15 @@ export class FileViewer {
       this.previewFrame = null;
     }
     this.markdownPane.innerHTML = renderMarkdown(content);
+
+    // Apply syntax highlighting to code blocks
+    applySyntaxHighlighting(this.markdownPane);
+
     if (resetScroll) {
       this.markdownPane.scrollTo({ top: 0 });
     }
+    // 设置当前文件��径到 MermaidRenderer
+    this.mermaidRenderer.setCurrentFilePath(this.currentEntry?.path ?? null);
     void this.mermaidRenderer.render(this.markdownPane);
   }
 
@@ -544,7 +559,13 @@ export class FileViewer {
     this.previewFrame = requestAnimationFrame(() => {
       this.previewFrame = null;
       this.markdownPane.innerHTML = renderMarkdown(content);
+
+      // Apply syntax highlighting to code blocks
+      applySyntaxHighlighting(this.markdownPane);
+
       this.syncPreviewScroll();
+      // 设置当前文件路径到 MermaidRenderer
+      this.mermaidRenderer.setCurrentFilePath(this.currentEntry?.path ?? null);
       void this.mermaidRenderer.render(this.markdownPane);
     });
   }
@@ -968,4 +989,27 @@ function renderMarkdown(markdown: string) {
   closeParagraph();
   closeList();
   return html;
+}
+
+// Apply Prism.js highlighting to code blocks
+function applySyntaxHighlighting(container: HTMLElement) {
+  // Find all code blocks that are not Mermaid and add line-numbers class
+  const codeBlocks = container.querySelectorAll('pre code[class*="language-"]');
+  codeBlocks.forEach((block) => {
+    const pre = block.parentElement;
+    if (pre && !pre.classList.contains('mermaid-source')) {
+      // Add line numbers class to pre element
+      pre.classList.add('line-numbers');
+
+      // Add Chinese copy button text attributes
+      pre.setAttribute('data-prismjs-copy', '复制');
+      pre.setAttribute('data-prismjs-copy-success', '已复制！');
+      pre.setAttribute('data-prismjs-copy-error', '复制失败');
+    }
+  });
+
+  // Apply syntax highlighting using Prism.highlightAllUnder
+  if (Prism && Prism.highlightAllUnder) {
+    Prism.highlightAllUnder(container);
+  }
 }

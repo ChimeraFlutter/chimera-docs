@@ -30,9 +30,12 @@ export function setupServices(
   const svgViewport = new SvgViewport(dom.svgContainer, dom.svgCanvas, (scale) => {
     statusBar.setZoom(`${Math.round(scale * 100)}%`);
   });
-  const mermaidRenderer = new MermaidRenderer(notifier);
 
+  // 先创建 tabManager 占位符
   let tabManager: TabManager;
+
+  // 创建 mermaidRenderer，先不传入 tabManager
+  const mermaidRenderer = new MermaidRenderer(notifier);
 
   const fileViewerDeps = {
     viewerArea: dom.viewerArea,
@@ -82,6 +85,9 @@ export function setupServices(
     },
     dom.editorActions,
   );
+
+  // 将 tabManager 设置到 mermaidRenderer 中
+  mermaidRenderer.setTabManager(tabManager);
 
   const explorer = new Explorer(dom.explorerTree, () => {}, notify, {
     copyToClipboard,

@@ -36,7 +36,7 @@
 - 首次渲染前检测系统是否可执行 `mmdc`。
 - 若未检测到 `mmdc`，提示用户：
   - 先确认已安装 Node.js（如需可使用 `brew install node`）。
-  - 然后执行 `npm install -g @mermaid-js/mermaid-cli` 安装 Mermaid CLI。
+- 然后执行 `npm install -g @mermaid-js/mermaid-cli` 安装 Mermaid CLI。
 - 仅当 `mmdc` 可用后才继续生成 SVG。
 
 ## 异常处理

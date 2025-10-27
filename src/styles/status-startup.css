@@ -184,6 +184,9 @@
   border: 1px solid rgba(76, 98, 158, 0.3);
   overflow: hidden;
   transition: border-color 0.18s ease, background 0.18s ease;
+  height: 100px;
+  min-height: 100px;
+  max-height: 100px;
 }
 
 .startup-history-item.is-missing {
@@ -218,12 +221,17 @@
   font-size: 1.02rem;
   font-weight: 600;
   color: #f0f4ff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .startup-history-path {
   font-size: 0.82rem;
   color: #94a0c7;
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .startup-history-meta {

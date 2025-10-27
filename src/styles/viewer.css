@@ -208,6 +208,130 @@
   padding: 0;
 }
 
+/* Prism.js syntax highlighting styles */
+.token.comment,
+.token.prolog,
+.token.doctype,
+.token.cdata {
+  color: #6a9955;
+  font-style: italic;
+}
+
+.token.punctuation {
+  color: #d4d4d4;
+}
+
+.token.property,
+.token.tag,
+.token.boolean,
+.token.number,
+.token.constant,
+.token.symbol,
+.token.deleted {
+  color: #b5cea8;
+}
+
+.token.selector,
+.token.attr-name,
+.token.string,
+.token.char,
+.token.builtin,
+.token.inserted {
+  color: #ce9178;
+}
+
+.token.operator,
+.token.entity,
+.token.url,
+.language-css .token.string,
+.style .token.string {
+  color: #d4d4d4;
+}
+
+.token.atrule,
+.token.attr-value,
+.token.keyword {
+  color: #c586c0;
+}
+
+.token.function,
+.token.class-name {
+  color: #dcdcaa;
+}
+
+.token.regex,
+.token.important,
+.token.variable {
+  color: #d16969;
+}
+
+.token.important,
+.token.bold {
+  font-weight: bold;
+}
+
+.token.italic {
+  font-style: italic;
+}
+
+.token.entity {
+  cursor: help;
+}
+
+/* Line numbers plugin styling */
+.line-numbers .line-numbers-rows {
+  border-right: 1px solid #252a36;
+  padding-right: 0.5rem;
+  margin-right: 0.5rem;
+}
+
+.line-numbers-rows > span:before {
+  color: #6a737d;
+  font-size: 0.85em;
+  padding-right: 0.5rem;
+}
+
+/* Copy button styling */
+.copy-to-clipboard-button {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #d4d4d4;
+  padding: 0.25rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, background 0.2s ease;
+}
+
+pre:hover .copy-to-clipboard-button {
+  opacity: 1;
+}
+
+.copy-to-clipboard-button:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.copy-to-clipboard-button.success {
+  background: rgba(106, 153, 85, 0.3);
+  color: #b5cea8;
+}
+
+/* Enhanced code block styling for Prism.js */
+pre[class*="language-"] {
+  position: relative;
+  margin: 0.75rem 0;
+  overflow: visible;
+}
+
+pre[class*="language-"] code {
+  display: block;
+  overflow: auto;
+}
+
 #markdown-viewer ul,
 #markdown-viewer ol {
   padding-left: 1.5rem;
