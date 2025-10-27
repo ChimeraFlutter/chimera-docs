@@ -278,46 +278,42 @@
   cursor: help;
 }
 
-/* Line numbers plugin styling */
+/* Enhanced Prism.js plugin styling - minimal overrides */
 .line-numbers .line-numbers-rows {
-  border-right: 1px solid #252a36;
-  padding-right: 0.5rem;
-  margin-right: 0.5rem;
+  border-right: 1px solid #3a4150 !important;
 }
 
 .line-numbers-rows > span:before {
-  color: #6a737d;
-  font-size: 0.85em;
-  padding-right: 0.5rem;
+  color: #6a737d !important;
 }
 
-/* Copy button styling */
-.copy-to-clipboard-button {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.5rem;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #d4d4d4;
-  padding: 0.25rem 0.5rem;
-  border-radius: 4px;
-  font-size: 0.75rem;
-  cursor: pointer;
+/* Toolbar button styling (copy button) */
+div.code-toolbar > .toolbar {
   opacity: 0;
-  transition: opacity 0.2s ease, background 0.2s ease;
+  transition: opacity 0.2s ease;
 }
 
-pre:hover .copy-to-clipboard-button {
+pre:hover div.code-toolbar > .toolbar {
   opacity: 1;
 }
 
-.copy-to-clipboard-button:hover {
-  background: rgba(255, 255, 255, 0.2);
+div.code-toolbar > .toolbar .toolbar-item {
+  margin-right: 0.5rem;
 }
 
-.copy-to-clipboard-button.success {
-  background: rgba(106, 153, 85, 0.3);
-  color: #b5cea8;
+div.code-toolbar > .toolbar button {
+  background: rgba(255, 255, 255, 0.1) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  color: #d4d4d4 !important;
+  padding: 0.25rem 0.5rem !important;
+  border-radius: 4px !important;
+  font-size: 0.75rem !important;
+  cursor: pointer !important;
+  transition: background 0.2s ease !important;
+}
+
+div.code-toolbar > .toolbar button:hover {
+  background: rgba(255, 255, 255, 0.2) !important;
 }
 
 /* Enhanced code block styling for Prism.js */

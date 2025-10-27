@@ -18,7 +18,16 @@ import "prismjs/plugins/line-numbers/prism-line-numbers.css";
 import "prismjs/plugins/toolbar/prism-toolbar";
 import "prismjs/plugins/copy-to-clipboard/prism-copy-to-clipboard";
 import "prismjs/plugins/line-numbers/prism-line-numbers";
+
+// Load common language components
 import "prismjs/components/prism-java";
+import "prismjs/components/prism-javascript";
+import "prismjs/components/prism-typescript";
+import "prismjs/components/prism-python";
+import "prismjs/components/prism-css";
+import "prismjs/components/prism-markup";
+import "prismjs/components/prism-json";
+import "prismjs/components/prism-bash";
 
 export interface MermaidRendererLike {
   render(container: HTMLElement): Promise<void>;
@@ -993,23 +1002,41 @@ function renderMarkdown(markdown: string) {
 
 // Apply Prism.js highlighting to code blocks
 function applySyntaxHighlighting(container: HTMLElement) {
-  // Find all code blocks that are not Mermaid and add line-numbers class
-  const codeBlocks = container.querySelectorAll('pre code[class*="language-"]');
-  codeBlocks.forEach((block) => {
-    const pre = block.parentElement;
-    if (pre && !pre.classList.contains('mermaid-source')) {
-      // Add line numbers class to pre element
-      pre.classList.add('line-numbers');
+  console.log('🔍 Prism Syntax Highlighting - Starting...');
 
-      // Add Chinese copy button text attributes
+  // Find all code blocks that are not Mermaid
+  const codeBlocks = container.querySelectorAll('pre code[class*="language-"]');
+  console.log(`📝 Found ${codeBlocks.length} code blocks to process`);
+
+  codeBlocks.forEach((block, index) => {
+    const pre = block.parentElement;
+    const language = block.className.match(/language-(\w+)/)?.[1] || 'unknown';
+
+    console.log(`🔧 Processing code block ${index + 1}: language="${language}"`);
+
+    if (pre && !pre.classList.contains('mermaid-source')) {
+      // Add line-numbers class to code element (Prism will move it to pre)
+      block.classList.add('line-numbers');
+
+      // Add Chinese copy button text attributes to pre element
       pre.setAttribute('data-prismjs-copy', '复制');
       pre.setAttribute('data-prismjs-copy-success', '已复制！');
       pre.setAttribute('data-prismjs-copy-error', '复制失败');
+
+      console.log(`✅ Prepared ${language} code block for Prism processing`);
+    } else {
+      console.log(`⏭️ Skipping Mermaid or invalid code block`);
     }
   });
 
-  // Apply syntax highlighting using Prism.highlightAllUnder
-  if (Prism && Prism.highlightAllUnder) {
-    Prism.highlightAllUnder(container);
+  // Apply syntax highlighting using Prism.highlightAll (this will trigger line numbers and toolbar plugins)
+  if (Prism && Prism.highlightAll) {
+    console.log('🎨 Applying Prism.highlightAll...');
+    Prism.highlightAll();
+    console.log('✅ Prism highlighting completed');
+  } else {
+    console.error('❌ Prism or Prism.highlightAll not available');
+    console.log('Prism object:', Prism);
+    console.log('highlightAll method:', Prism?.highlightAll);
   }
 }
