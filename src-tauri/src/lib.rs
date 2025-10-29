@@ -146,11 +146,31 @@ fn mermaid_cache_directory(
         }
     }
 
-    let parent = source_file
+    // 当没有工作区根目录时，在文件所在目录创建 .xdoc/caches
+    Ok(source_file
         .parent()
-        .ok_or_else(|| "无法确定缓存目录".to_string())?;
+        .ok_or_else(|| "无法确定缓存目录".to_string())?
+        .join(".xdoc")
+        .join("caches"))
+}
 
-    Ok(parent.join(".xdoc").join("caches"))
+// 获取用于缓存键的相对路径
+fn get_cache_key_path(source_file: &Path, workspace_root: Option<&Path>) -> String {
+    if let Some(root) = workspace_root {
+        if source_file.starts_with(root) {
+            // 使用相对于工作区根目录的路径
+            if let Ok(relative_path) = source_file.strip_prefix(root) {
+                return relative_path.to_string_lossy().replace('\\', "/");
+            }
+        }
+    }
+
+    // 如果无法计算相对路径，使用文件名
+    source_file
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("unknown"))
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn read_mermaid_cache_metadata(path: &Path) -> Result<Option<MermaidCacheMetadata>, String> {
@@ -199,8 +219,9 @@ fn render_mermaid_svg_sync(
     let source_bytes = fs::read(&path).map_err(|err| format!("读取文件失败：{}", err))?;
     let content_hash = md5_hex_bytes(&source_bytes);
 
-    let normalized_path = path.to_string_lossy().replace('\\', "/");
-    let path_hash = md5_hex_str(&normalized_path);
+    // 使用相对路径或文件名生成缓存键
+    let cache_key_path = get_cache_key_path(&path, workspace_root.as_ref().map(PathBuf::as_path));
+    let path_hash = md5_hex_str(&cache_key_path);
 
     let workspace_root_ref = workspace_root.as_ref().map(PathBuf::as_path);
     let cache_dir = mermaid_cache_directory(&path, workspace_root_ref)?;
@@ -284,10 +305,11 @@ fn render_mermaid_from_content_sync(
     let content_bytes = content.as_bytes();
     let content_hash = md5_hex_bytes(content_bytes);
 
-    // 使用文件路径或内容哈希来生成缓存键
+    // 使用相对路径或内容哈希来生成缓存键
     let cache_key = if let Some(ref path) = file_path {
-        let normalized_path = path.replace('\\', "/");
-        format!("content-{}-{}", md5_hex_str(&normalized_path), &content_hash[..16])
+        let path_buf = PathBuf::from(path);
+        let cache_key_path = get_cache_key_path(&path_buf, workspace_root.as_ref().map(PathBuf::as_path));
+        format!("content-{}-{}", md5_hex_str(&cache_key_path), &content_hash[..16])
     } else {
         format!("content-{}", &content_hash[..16])
     };
