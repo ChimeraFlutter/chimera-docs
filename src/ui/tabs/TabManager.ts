@@ -4,6 +4,7 @@ import { TabDom } from "./tabDom";
 import { OverflowMenu } from "./overflowMenu";
 import { calculateOverflow } from "./overflowCalculator";
 import type { TabId, TabRecord } from "./types";
+import { showConfirmDialog } from "../inputDialog";
 
 const IS_DEV = import.meta.env.DEV;
 
@@ -24,7 +25,7 @@ export class TabManager {
     this.dom = new TabDom({
       container,
       onActivate: (id) => this.activate(id),
-      onClose: (id) => this.close(id),
+      onClose: (id) => void this.close(id),
       onContextMenu: this.onContextMenu
         ? (id, event) => {
             const record = this.state.getRecord(id);
@@ -38,7 +39,7 @@ export class TabManager {
     this.overflowMenu = new OverflowMenu({
       host: overflowHost,
       onSelect: (id) => this.activate(id),
-      onClose: (id) => this.close(id),
+      onClose: (id) => void this.close(id),
       getRecord: (id) => this.state.getRecord(id),
     });
 
@@ -74,13 +75,13 @@ export class TabManager {
     this.updateLayout();
   }
 
-  close(id: TabId) {
+  async close(id: TabId) {
     const record = this.state.getRecord(id);
     if (!record) {
       return;
     }
     if (record.dirty) {
-      const confirmed = window.confirm(`文件 “${record.entry.name}” 尚未保存，确定要关闭吗？`);
+      const confirmed = await showConfirmDialog(`文件 "${record.entry.name}" 尚未保存，确定要关闭吗？`);
       if (!confirmed) {
         return;
       }

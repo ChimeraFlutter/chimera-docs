@@ -2,6 +2,7 @@ import type { DomRefs } from "../ui/domRefs";
 import type { Services } from "./setupServices";
 import type { FsEntry } from "../core/types";
 import { extractName, normalizePathForComparison, normalizePathSeparators, sanitizeWorkspaceRoot } from "../core/utils/path";
+import { showConfirmDialog } from "../ui/inputDialog";
 
 export interface WorkspaceState {
   openWorkspace: (path: string, options?: { notify?: boolean }) => Promise<void>;
@@ -30,7 +31,7 @@ export function setupWorkspaceState(
         const dirtyEntries = services.tabManager.getDirtyEntries();
         const names = dirtyEntries.map((entry) => entry.name).join("、");
         const warning = names.length > 0 ? `（${names}）` : "";
-        const confirmed = window.confirm(
+        const confirmed = await showConfirmDialog(
           `当前仍有未保存的更改${warning}。切换工作区会丢失这些修改，是否继续？`,
         );
         if (!confirmed) {

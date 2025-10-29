@@ -6,6 +6,7 @@ import { ExplorerContextMenu, type ExplorerAction, type ExplorerMenuAvailability
 import { ExplorerClipboard, type ClipboardState } from "./clipboard";
 import type { TabManager } from "../ui/tabManager";
 import type { FileViewer } from "../ui/fileViewer";
+import { showInputDialog, showConfirmDialog } from "../ui/inputDialog";
 
 export type ExplorerSelectHandler = (entry: FsEntry) => void;
 
@@ -350,15 +351,15 @@ export class Explorer {
       return;
     }
     const caution = entry.kind === "directory"
-      ? `删除文件夹“${entry.name}”将移除其所有内容，确定继续吗？`
-      : `删除文件“${entry.name}”后无法恢复，确定继续吗？`;
-    const confirmed = window.confirm(caution);
+      ? `删除文件夹"${entry.name}"将移除其所有内容，确定继续吗？`
+      : `删除文件"${entry.name}"后无法恢复，确定继续吗？`;
+    const confirmed = await showConfirmDialog(caution);
     if (!confirmed) {
       return;
     }
     const tab = this.deps.tabManager.get(entry.path);
     if (tab?.dirty) {
-      const dirtyConfirmed = window.confirm(`文件“${entry.name}”存在未保存的更改，删除将丢失这些内容，仍要继续吗？`);
+      const dirtyConfirmed = await showConfirmDialog(`文件"${entry.name}"存在未保存的更改，删除将丢失这些内容，仍要继续吗？`);
       if (!dirtyConfirmed) {
         return;
       }
@@ -394,7 +395,7 @@ export class Explorer {
       this.notify("无法重命名工作区根目录");
       return;
     }
-    const value = window.prompt("输入新名称", entry.name);
+    const value = await showInputDialog("输入新名称", entry.name);
     if (value == null) {
       return;
     }
@@ -427,7 +428,7 @@ export class Explorer {
       return;
     }
     const label = type === "file" ? "文件" : "文件夹";
-    const value = window.prompt(`请输入${label}名称`);
+    const value = await showInputDialog(`请输入${label}名称`);
     if (value == null) {
       return;
     }

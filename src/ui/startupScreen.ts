@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { FsEntry } from "../core/types";
 import type { HistoryStore, HistoryRecord } from "../core/services/historyStore";
 import type { Notification } from "./notification";
+import { showConfirmDialog } from "./inputDialog";
 
 export interface HistoryItem extends HistoryRecord {
   missing?: boolean;
@@ -124,7 +125,7 @@ export class StartupScreen {
     const exists = await this.checkDirectory(entry.path);
     if (!exists) {
       this.notifier.show("文件夹不存在");
-      const shouldRemove = window.confirm("文件夹不存在，是否从历史记录中移除？");
+      const shouldRemove = await showConfirmDialog("文件夹不存在，是否从历史记录中移除？");
       if (shouldRemove) {
         await this.historyStore.remove(entry.path);
         await this.refreshHistory();

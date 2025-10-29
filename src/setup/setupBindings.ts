@@ -5,6 +5,7 @@ import type { WorkspaceState } from "./setupWorkspaceState";
 import type { Notification } from "../ui/notification";
 import type { StartupScreen } from "../ui/startupScreen";
 import { writeClipboardText } from "../core/services/clipboard";
+import { showConfirmDialog } from "../ui/inputDialog";
 
 export function setupBindings(
   dom: DomRefs,
@@ -27,8 +28,8 @@ export function setupBindings(
       const active = services.tabManager.getActive();
       if (!active) return;
       if (services.tabManager.isDirty(active.entry.path)) {
-        const confirmed = window.confirm(
-          `文件 “${active.entry.name}” 存在未保存的更改。重新加载将放弃这些更改，确定继续吗？`,
+        const confirmed = await showConfirmDialog(
+          `文件 "${active.entry.name}" 存在未保存的更改。重新加载将放弃这些更改，确定继续吗？`,
         );
         if (!confirmed) {
           return;
