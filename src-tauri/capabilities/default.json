@@ -6,6 +6,27 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "dialog:default"
-  ]
+    "dialog:default",
+    "fs:default",
+    "fs:read-all",
+    "fs:write-all",
+    "shell:allow-execute",
+    "shell:allow-spawn"
+  ],
+  "scope": {
+    "allow": [
+      {
+        "path": "$HOME/**"
+      },
+      {
+        "path": "$RESOURCE/**"
+      },
+      {
+        "path": "$APPDATA/**"
+      },
+      {
+        "path": "$TEMP/**"
+      }
+    ]
+  }
 }

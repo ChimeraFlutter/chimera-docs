@@ -522,3 +522,134 @@ pre[data-mermaid] {
 .mermaid-retry-btn:hover {
   background: rgba(255, 131, 131, 0.27);
 }
+
+/* AI修复按钮样式 */
+.mermaid-ai-fix-btn {
+  padding: 0.35rem 0.85rem;
+  border-radius: 4px;
+  border: 1px solid rgba(95, 180, 255, 0.4);
+  background: rgba(95, 180, 255, 0.18);
+  color: #b3d9ff;
+  font-size: 0.82rem;
+  cursor: pointer;
+  margin-left: 0.5rem;
+}
+
+.mermaid-ai-fix-btn:hover {
+  background: rgba(95, 180, 255, 0.27);
+  border-color: rgba(95, 180, 255, 0.6);
+}
+
+/* AI修复加载状态 */
+.mermaid-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1rem;
+  color: #95a6d9;
+  font-size: 0.9rem;
+}
+
+.mermaid-loading-spinner {
+  width: 24px;
+  height: 24px;
+  border: 2px solid rgba(149, 166, 217, 0.2);
+  border-top: 2px solid #5fb4ff;
+  border-radius: 50%;
+  animation: mermaid-spin 1s linear infinite;
+  margin-bottom: 0.75rem;
+}
+
+@keyframes mermaid-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* AI修复预览界面 */
+.mermaid-fix-preview {
+  border-radius: 6px;
+  border: 1px solid rgba(95, 180, 255, 0.3);
+  background: rgba(17, 21, 33, 0.95);
+  color: #dbe3ff;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  padding: 1.2rem;
+}
+
+.mermaid-fix-preview h4 {
+  margin: 0 0 1rem 0;
+  color: #5fb4ff;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.mermaid-fix-section {
+  margin-bottom: 1rem;
+}
+
+.mermaid-fix-section h5 {
+  margin: 0 0 0.5rem 0;
+  color: #9da9c9;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.mermaid-fix-section pre {
+  background: rgba(14, 18, 30, 0.8);
+  border: 1px solid rgba(126, 162, 255, 0.15);
+  border-radius: 4px;
+  padding: 0.75rem;
+  margin: 0;
+  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mermaid-fix-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(126, 162, 255, 0.15);
+}
+
+.mermaid-apply-fix-btn {
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  border: 1px solid rgba(95, 180, 255, 0.4);
+  background: rgba(95, 180, 255, 0.2);
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mermaid-apply-fix-btn:hover {
+  background: rgba(95, 180, 255, 0.3);
+  border-color: rgba(95, 180, 255, 0.6);
+  transform: translateY(-1px);
+}
+
+.mermaid-cancel-fix-btn {
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  border: 1px solid rgba(149, 166, 217, 0.3);
+  background: rgba(149, 166, 217, 0.15);
+  color: #9da9c9;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mermaid-cancel-fix-btn:hover {
+  background: rgba(149, 166, 217, 0.25);
+  border-color: rgba(149, 166, 217, 0.5);
+}

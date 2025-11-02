@@ -3,6 +3,20 @@ import type { FsEntry, ViewerState, MermaidPreviewResponse } from "../core/types
 import type { TabManager } from "./tabs/TabManager";
 import { invoke } from "@tauri-apps/api/core";
 
+interface AIConfig {
+  enabled: boolean;
+  pythonPath: string;
+  controllerWorkspace: string;
+  timeout: number;
+  retryCount: number;
+}
+
+interface AIFixResult {
+  success: boolean;
+  fixedContent?: string;
+  errorMessage?: string;
+}
+
 export class MermaidRenderer {
   private loadFailed = false;
   private imageMenu: HTMLDivElement | null = null;
@@ -10,8 +24,11 @@ export class MermaidRenderer {
   private imageMenuVisible = false;
   private imageMenuSvg: string | null = null;
   private currentFilePath: string | null = null;
+  private currentWorkspaceRoot: string | null = null;
+  private currentProjectName: string | null = null;
   private renderDebounceTimer: number | null = null;
   private renderQueue: Set<HTMLElement> = new Set();
+  private aiConfig: AIConfig | null = null;
   private handleImageMenuPointerDown = (event: PointerEvent) => {
     if (!this.imageMenu || !this.imageMenuVisible) {
       return;
@@ -48,6 +65,26 @@ export class MermaidRenderer {
 
   setCurrentFilePath(path: string | null) {
     this.currentFilePath = path;
+  }
+
+  setWorkspaceInfo(workspaceRoot: string | null, projectName: string | null) {
+    this.currentWorkspaceRoot = workspaceRoot;
+    this.currentProjectName = projectName;
+  }
+
+  private async loadAIConfig(): Promise<AIConfig | null> {
+    try {
+      this.aiConfig = await invoke<AIConfig>("get_ai_config");
+      return this.aiConfig;
+    } catch (error) {
+      console.error("加载AI配置失败:", error);
+      this.aiConfig = null;
+      return null;
+    }
+  }
+
+  private isAIEnabled(): boolean {
+    return this.aiConfig?.enabled ?? false;
   }
 
   destroy() {
@@ -143,7 +180,7 @@ export class MermaidRenderer {
       const result = await invoke<MermaidPreviewResponse>("render_mermaid_from_content", {
         content: source,
         filePath: this.currentFilePath,
-        workspaceRoot: this.currentFilePath ? undefined : "", // 暂时不传工作区根目录
+        workspaceRoot: this.currentWorkspaceRoot,
       });
       wrapper.classList.remove("mermaid-rendering");
       const image = this.createImageNode(result.svg);
@@ -159,7 +196,7 @@ export class MermaidRenderer {
       const errorMessage = (error as Error).message ?? "未知错误";
       this.showError(wrapper, `Mermaid 渲染失败: ${errorMessage}`, () => {
         void this.retryWrapper(wrapper);
-      });
+      }, source);
       this.notify.show(`Mermaid 渲染失败: ${errorMessage}`);
     }
   }
@@ -239,10 +276,15 @@ export class MermaidRenderer {
     await this.renderWithApi(wrapper);
   }
 
-  private showError(wrapper: HTMLElement, message: string, retry?: () => void) {
+  private async showError(wrapper: HTMLElement, message: string, retry?: () => void, mermaidSource?: string) {
     wrapper.classList.remove("mermaid-rendering");
     wrapper.classList.add("mermaid-error-state");
     wrapper.innerHTML = "";
+
+    // 确保AI配置已加载
+    if (!this.aiConfig) {
+      await this.loadAIConfig();
+    }
 
     const container = document.createElement("div");
     container.className = "mermaid-error";
@@ -251,19 +293,38 @@ export class MermaidRenderer {
     text.textContent = message;
     container.appendChild(text);
 
-    if (retry) {
+    if (retry || this.isAIEnabled()) {
       const actions = document.createElement("div");
       actions.className = "mermaid-error-actions";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "mermaid-retry-btn";
-      button.textContent = "重试渲染";
-      button.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        void retry();
-      });
-      actions.appendChild(button);
+
+      // 重试按钮
+      if (retry) {
+        const retryButton = document.createElement("button");
+        retryButton.type = "button";
+        retryButton.className = "mermaid-retry-btn";
+        retryButton.textContent = "重试渲染";
+        retryButton.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void retry();
+        });
+        actions.appendChild(retryButton);
+      }
+
+      // AI修复按钮
+      if (this.isAIEnabled() && mermaidSource && this.currentWorkspaceRoot && this.currentProjectName) {
+        const aiFixButton = document.createElement("button");
+        aiFixButton.type = "button";
+        aiFixButton.className = "mermaid-ai-fix-btn";
+        aiFixButton.textContent = "AI修复";
+        aiFixButton.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void this.fixMermaidWithAI(wrapper, mermaidSource, message);
+        });
+        actions.appendChild(aiFixButton);
+      }
+
       container.appendChild(actions);
     }
 
@@ -448,5 +509,127 @@ export class MermaidRenderer {
     window.setTimeout(() => {
       URL.revokeObjectURL(blobUrl);
     }, 60_000);
+  }
+
+  private async fixMermaidWithAI(wrapper: HTMLElement, mermaidContent: string, errorMessage: string) {
+    if (!this.currentWorkspaceRoot || !this.currentProjectName) {
+      this.notify.show("缺少工作区信息，无法使用AI修复");
+      return;
+    }
+
+    // 显示修复中状态
+    wrapper.classList.remove("mermaid-error-state");
+    wrapper.classList.add("mermaid-rendering");
+    wrapper.innerHTML = "";
+
+    const loadingContainer = document.createElement("div");
+    loadingContainer.className = "mermaid-loading";
+    loadingContainer.innerHTML = `
+      <div class="mermaid-loading-spinner"></div>
+      <p>AI正在修复Mermaid语法错误...</p>
+    `;
+    wrapper.appendChild(loadingContainer);
+
+    try {
+      const result = await invoke<AIFixResult>("fix_mermaid_with_ai", {
+        workspacePath: this.currentWorkspaceRoot,
+        projectName: this.currentProjectName,
+        mermaidContent,
+        errorMessage,
+      });
+
+      wrapper.classList.remove("mermaid-rendering");
+
+      if (result.success && result.fixedContent) {
+        // 修复成功，预览修复后的内容
+        await this.previewFixedContent(wrapper, mermaidContent, result.fixedContent);
+      } else {
+        // 修复失败
+        this.showError(wrapper,
+          `AI修复失败: ${result.errorMessage || "未知错误"}`,
+          () => void this.retryWrapper(wrapper),
+          mermaidContent
+        );
+        this.notify.show(`AI修复失败: ${result.errorMessage || "未知错误"}`);
+      }
+    } catch (error) {
+      wrapper.classList.remove("mermaid-rendering");
+      console.error("AI修复过程中出错:", error);
+      const errorMsg = (error as Error).message ?? "未知错误";
+      this.showError(wrapper,
+        `AI修复过程出错: ${errorMsg}`,
+        () => void this.retryWrapper(wrapper),
+        mermaidContent
+      );
+      this.notify.show(`AI修复过程出错: ${errorMsg}`);
+    }
+  }
+
+  private async previewFixedContent(wrapper: HTMLElement, originalContent: string, fixedContent: string) {
+    wrapper.innerHTML = "";
+
+    const previewContainer = document.createElement("div");
+    previewContainer.className = "mermaid-fix-preview";
+
+    const title = document.createElement("h4");
+    title.textContent = "AI修复结果预览";
+    previewContainer.appendChild(title);
+
+    // 原始代码
+    const originalSection = document.createElement("div");
+    originalSection.className = "mermaid-fix-section";
+    const originalTitle = document.createElement("h5");
+    originalTitle.textContent = "原始代码:";
+    originalSection.appendChild(originalTitle);
+    const originalPre = document.createElement("pre");
+    originalPre.textContent = originalContent;
+    originalSection.appendChild(originalPre);
+    previewContainer.appendChild(originalSection);
+
+    // 修复后代码
+    const fixedSection = document.createElement("div");
+    fixedSection.className = "mermaid-fix-section";
+    const fixedTitle = document.createElement("h5");
+    fixedTitle.textContent = "修复后代码:";
+    fixedSection.appendChild(fixedTitle);
+    const fixedPre = document.createElement("pre");
+    fixedPre.textContent = fixedContent;
+    fixedSection.appendChild(fixedPre);
+    previewContainer.appendChild(fixedSection);
+
+    // 操作按钮
+    const actions = document.createElement("div");
+    actions.className = "mermaid-fix-actions";
+
+    const applyButton = document.createElement("button");
+    applyButton.type = "button";
+    applyButton.className = "mermaid-apply-fix-btn";
+    applyButton.textContent = "应用修复";
+    applyButton.addEventListener("click", () => {
+      this.applyFixedContent(wrapper, fixedContent);
+    });
+    actions.appendChild(applyButton);
+
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "mermaid-cancel-fix-btn";
+    cancelButton.textContent = "取消";
+    cancelButton.addEventListener("click", () => {
+      void this.retryWrapper(wrapper);
+    });
+    actions.appendChild(cancelButton);
+
+    previewContainer.appendChild(actions);
+    wrapper.appendChild(previewContainer);
+  }
+
+  private applyFixedContent(wrapper: HTMLElement, fixedContent: string) {
+    // 更新wrapper的源数据
+    wrapper.dataset.source = fixedContent;
+
+    // 尝试渲染修复后的内容
+    void this.renderWithApi(wrapper);
+
+    this.notify.show("已应用AI修复的内容");
   }
 }

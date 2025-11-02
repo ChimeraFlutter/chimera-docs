@@ -3,6 +3,7 @@ import type { Services } from "./setupServices";
 import type { FsEntry } from "../core/types";
 import { extractName, normalizePathForComparison, normalizePathSeparators, sanitizeWorkspaceRoot } from "../core/utils/path";
 import { showConfirmDialog } from "../ui/inputDialog";
+import { invoke } from "@tauri-apps/api/core";
 
 export interface WorkspaceState {
   openWorkspace: (path: string, options?: { notify?: boolean }) => Promise<void>;
@@ -10,6 +11,35 @@ export interface WorkspaceState {
   getRelativePathFromWorkspace: (path: string) => string | null;
   getWorkspaceRootPath: () => string | null;
   registerOnWorkspaceOpened: (handler: () => void | Promise<void>) => void;
+  cleanup: () => Promise<void>;
+}
+
+// AI服务管理
+async function startAIService(workspacePath: string): Promise<string | null> {
+  try {
+    // 生成项目名：使用工作区目录名
+    const projectName = workspacePath.split(/[\\\/]/).pop() || "UNKNOWN_PROJECT";
+
+    const processId = await invoke<number>("start_ai_service", {
+      workspacePath,
+      projectName,
+    });
+
+    console.log(`AI服务已启动，进程ID: ${processId}, 项目名: ${projectName}`);
+    return projectName;
+  } catch (error) {
+    console.error("启动AI服务失败:", error);
+    return null;
+  }
+}
+
+async function stopAIService(projectName: string): Promise<void> {
+  try {
+    await invoke("stop_ai_service", { projectName });
+    console.log(`AI服务已停止，项目名: ${projectName}`);
+  } catch (error) {
+    console.error("停止AI服务失败:", error);
+  }
 }
 
 export function setupWorkspaceState(
@@ -18,6 +48,7 @@ export function setupWorkspaceState(
   notify: (message: string) => void,
 ): WorkspaceState {
   let workspaceRootPath: string | null = null;
+  let currentProjectName: string | null = null;
   const workspaceListeners: Array<() => void | Promise<void>> = [];
 
   services.tabContextMenu.setRelativePathResolver(getRelativePathFromWorkspace);
@@ -26,7 +57,15 @@ export function setupWorkspaceState(
   const openWorkspace = async (path: string, options: { notify?: boolean } = {}) => {
     const { notify: shouldNotify = true } = options;
     const previousRoot = workspaceRootPath;
+    const previousProjectName = currentProjectName;
+
     try {
+      // 停止之前的AI服务
+      if (previousProjectName) {
+        await stopAIService(previousProjectName);
+        currentProjectName = null;
+      }
+
       if (services.tabManager.hasDirtyTabs()) {
         const dirtyEntries = services.tabManager.getDirtyEntries();
         const names = dirtyEntries.map((entry) => entry.name).join("、");
@@ -38,6 +77,7 @@ export function setupWorkspaceState(
           return;
         }
       }
+
       services.tabManager.reset();
       workspaceRootPath = null;
       await services.explorer.loadRoot(path);
@@ -45,6 +85,16 @@ export function setupWorkspaceState(
         await openFileEntry(entry);
       });
       workspaceRootPath = path;
+
+      // 启动AI服务
+      const projectName = await startAIService(path);
+      if (projectName) {
+        currentProjectName = projectName;
+      }
+
+      // 设置Mermaid渲染器的工作区信息
+      services.mermaidRenderer.setWorkspaceInfo(path, currentProjectName);
+
       services.statusBar.setInfo(`Workspace • ${extractName(path)}`);
       try {
         await services.historyStore.record(path, extractName(path));
@@ -59,6 +109,7 @@ export function setupWorkspaceState(
       }
     } catch (error) {
       workspaceRootPath = previousRoot;
+      currentProjectName = previousProjectName;
       console.error(error);
       notify(`打开文件夹失败：${(error as Error).message ?? error}`);
     }
@@ -113,11 +164,23 @@ export function setupWorkspaceState(
     return sanitizeWorkspaceRoot(workspaceRootPath);
   }
 
+  const cleanup = async () => {
+    // 停止当前AI服务
+    if (currentProjectName) {
+      await stopAIService(currentProjectName);
+      currentProjectName = null;
+    }
+
+    // 清理工作区状态
+    workspaceRootPath = null;
+  };
+
   return {
     openWorkspace,
     openFileEntry,
     getRelativePathFromWorkspace,
     getWorkspaceRootPath,
     registerOnWorkspaceOpened,
+    cleanup,
   };
 }

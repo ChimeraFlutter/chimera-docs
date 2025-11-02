@@ -6,7 +6,7 @@ export interface FsEntry {
   kind: EntryKind;
 }
 
-export type ViewerMode = "markdown" | "mermaid" | "svg" | "unsupported";
+export type ViewerMode = "markdown" | "mermaid" | "svg" | "text" | "unsupported";
 
 export interface SvgViewBox {
   x: number;

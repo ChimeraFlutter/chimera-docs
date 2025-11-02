@@ -1,0 +1,9 @@
+{
+  "aiFix": {
+    "enabled": true,
+    "pythonPath": "python3.13",
+    "controllerWorkspace": "/Users/mac/ClaudePilot/claude_controller_py",
+    "timeout": 30000,
+    "retryCount": 3
+  }
+}

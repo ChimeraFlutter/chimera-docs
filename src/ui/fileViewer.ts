@@ -10,7 +10,7 @@ import type {
 import { SvgViewport } from "./svgViewport";
 import { StatusBar } from "./statusBar";
 import type { Notification } from "./notification";
-import { isMarkdown, isMermaid, isSvg } from "../core/utils/fileType";
+import { isMarkdown, isMermaid, isSvg, isTextFile } from "../core/utils/fileType";
 import Prism from "prismjs";
 import "prismjs/themes/prism-okaidia.css";
 import "prismjs/plugins/toolbar/prism-toolbar.css";
@@ -25,9 +25,25 @@ import "prismjs/components/prism-javascript";
 import "prismjs/components/prism-typescript";
 import "prismjs/components/prism-python";
 import "prismjs/components/prism-css";
-import "prismjs/components/prism-markup";
 import "prismjs/components/prism-json";
 import "prismjs/components/prism-bash";
+import "prismjs/components/prism-go";
+import "prismjs/components/prism-rust";
+import "prismjs/components/prism-dart";
+import "prismjs/components/prism-c";
+import "prismjs/components/prism-cpp";
+import "prismjs/components/prism-csharp";
+// PHP requires markup-templating as a dependency
+import "prismjs/components/prism-markup-templating";
+import "prismjs/components/prism-php";
+import "prismjs/components/prism-ruby";
+import "prismjs/components/prism-sql";
+import "prismjs/components/prism-yaml";
+import "prismjs/components/prism-ini";
+import "prismjs/components/prism-scss";
+import "prismjs/components/prism-lua";
+import "prismjs/components/prism-perl";
+import "prismjs/components/prism-protobuf";
 
 export interface MermaidRendererLike {
   render(container: HTMLElement): Promise<void>;
@@ -204,9 +220,9 @@ export class FileViewer {
     if (
       !this.currentEntry ||
       !this.currentState ||
-      (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid")
+      (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid" && this.currentState.mode !== "text")
     ) {
-      this.notifier.show("当前没有可保存的 Markdown/Mermaid 文件");
+      this.notifier.show("当前没有可保存的文件");
       return false;
     }
 
@@ -268,6 +284,10 @@ export class FileViewer {
       case "svg":
         this.showSvg(content, options.svgState);
         this.currentState.svgState = this.svgViewport.getState();
+        break;
+      case "text":
+        this.showText(content, resetScroll);
+        this.currentState.svgState = undefined;
         break;
       default:
         this.showUnsupported();
@@ -421,6 +441,201 @@ export class FileViewer {
       }
     }
     return { sizeKb, dimensionInfo };
+  }
+
+  private showText(content: string, resetScroll: boolean) {
+    this.emptyPane.classList.add("hidden");
+    this.svgPane.classList.add("hidden");
+    this.markdownPane.classList.remove("hidden");
+    this.deps.editor.value = content;
+
+    // 显示格式化的文本内容，带语法高亮
+    this.renderTextContent(content, resetScroll);
+
+    this.statusBar.setZoom("—");
+    this.setViewerToolsVisible(true);
+    this.applyMarkdownLayout();
+    this.updateTextStatus(content);
+    this.updateSaveButton();
+  }
+
+  private renderTextContent(content: string, resetScroll: boolean) {
+    if (this.previewFrame !== null) {
+      cancelAnimationFrame(this.previewFrame);
+      this.previewFrame = null;
+    }
+
+    // 获取当前文件的扩展名用于语法高亮
+    const fileName = this.currentEntry?.name || "";
+    const extension = fileName.split('.').pop()?.toLowerCase() || "";
+
+    // 为文本内容创建预渲染的HTML
+    const html = this.renderTextAsHtml(content, extension);
+    this.markdownPane.innerHTML = html;
+
+    // 应用语法高亮
+    this.applyTextSyntaxHighlighting();
+
+    if (resetScroll) {
+      this.markdownPane.scrollTo({ top: 0 });
+    }
+  }
+
+  private renderTextAsHtml(content: string, extension: string): string {
+    // 转义HTML特殊字符
+    const escapeHtml = (value: string) =>
+      value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+
+    // 检测语言并应用相应的语法高亮
+    let language = "text";
+    if (extension) {
+      const languageMap: Record<string, string> = {
+        'js': 'javascript',
+        'jsx': 'jsx',
+        'ts': 'typescript',
+        'tsx': 'tsx',
+        'py': 'python',
+        'java': 'java',
+        'c': 'c',
+        'cpp': 'cpp',
+        'cc': 'cpp',
+        'cxx': 'cpp',
+        'h': 'c',
+        'hpp': 'cpp',
+        'cs': 'csharp',
+        'php': 'php',
+        'rb': 'ruby',
+        'go': 'go',
+        'rs': 'rust',
+        'dart': 'dart',
+        'swift': 'swift',
+        'kt': 'kotlin',
+        'scala': 'scala',
+        'r': 'r',
+        'sql': 'sql',
+        'sh': 'bash',
+        'bash': 'bash',
+        'zsh': 'bash',
+        'fish': 'bash',
+        'bat': 'batch',
+        'cmd': 'batch',
+        'ps1': 'powershell',
+        'pl': 'perl',
+        'lua': 'lua',
+        'vim': 'vim',
+        'el': 'lisp',
+        'asm': 'asm',
+        's': 'asm',
+        'html': 'text',
+        'htm': 'text',
+        'css': 'css',
+        'scss': 'scss',
+        'sass': 'sass',
+        'less': 'less',
+        'json': 'json',
+        'xml': 'xml',
+        'yaml': 'yaml',
+        'yml': 'yaml',
+        'toml': 'toml',
+        'ini': 'ini',
+        'log': 'log',
+        'proto': 'protobuf',
+        'protodevel': 'protobuf'
+      };
+
+      language = languageMap[extension] || "text";
+    }
+
+    // 将内容包装在代码块中以便应用语法高亮
+    const escapedContent = escapeHtml(content);
+    return `<pre><code class="language-${language}">${escapedContent}</code></pre>`;
+  }
+
+  private applyTextSyntaxHighlighting() {
+    // 查找代码块并应用语法高亮
+    const codeBlocks = this.markdownPane.querySelectorAll('pre code');
+
+    codeBlocks.forEach((block) => {
+      const pre = block.parentElement;
+      if (pre) {
+        // 添加行号支持
+        pre.classList.add('line-numbers');
+
+        // 添加中文复制按钮文本属性
+        pre.setAttribute('data-prismjs-copy', '复制');
+        pre.setAttribute('data-prismjs-copy-success', '已复制！');
+        pre.setAttribute('data-prismjs-copy-error', '复制失败');
+      }
+    });
+
+    // 应用语法高亮
+    if (Prism && Prism.highlightAll) {
+      Prism.highlightAll();
+    }
+  }
+
+  private updateTextStatus(content: string) {
+    const lines = content.split(/\r?\n/).length;
+    const characters = content.length;
+    const fileName = this.currentEntry?.name || "未知文件";
+    const extension = fileName.split('.').pop()?.toLowerCase() || "text";
+
+    // 获取语言显示名称
+    const languageNames: Record<string, string> = {
+      'javascript': 'JavaScript',
+      'jsx': 'React JSX',
+      'typescript': 'TypeScript',
+      'tsx': 'React TSX',
+      'python': 'Python',
+      'java': 'Java',
+      'c': 'C',
+      'cpp': 'C++',
+      'csharp': 'C#',
+      'php': 'PHP',
+      'ruby': 'Ruby',
+      'go': 'Go',
+      'rust': 'Rust',
+      'dart': 'Dart',
+      'swift': 'Swift',
+      'kotlin': 'Kotlin',
+      'scala': 'Scala',
+      'r': 'R',
+      'sql': 'SQL',
+      'bash': 'Shell',
+      'batch': 'Batch',
+      'powershell': 'PowerShell',
+      'perl': 'Perl',
+      'lua': 'Lua',
+      'vim': 'VimScript',
+      'lisp': 'Lisp',
+      'asm': 'Assembly',
+      'html': 'HTML',
+      'css': 'CSS',
+      'scss': 'SCSS',
+      'sass': 'Sass',
+      'less': 'Less',
+      'json': 'JSON',
+      'xml': 'XML',
+      'yaml': 'YAML',
+      'yml': 'YAML',
+      'toml': 'TOML',
+      'ini': 'INI',
+      'log': 'Log',
+      'protobuf': 'Protocol Buffers',
+      'text': 'Plain Text'
+    };
+
+    const languageName = languageNames[extension] || "Unknown";
+    let info = `${languageName} • 只读模式 • ${lines} 行 • ${characters} 字符`;
+
+    if (this.dirty) {
+      info += " • 已修改";
+    }
+
+    this.statusBar.setInfo(info);
   }
 
   private showUnsupported() {
@@ -579,6 +794,26 @@ export class FileViewer {
     });
   }
 
+  private scheduleTextUpdate(content: string) {
+    if (this.previewFrame !== null) {
+      cancelAnimationFrame(this.previewFrame);
+    }
+    this.previewFrame = requestAnimationFrame(() => {
+      this.previewFrame = null;
+
+      // 获取当前文件的扩展名用于语法高亮
+      const fileName = this.currentEntry?.name || "";
+      const extension = fileName.split('.').pop()?.toLowerCase() || "";
+
+      // 为文本内容创建预渲染的HTML
+      const html = this.renderTextAsHtml(content, extension);
+      this.markdownPane.innerHTML = html;
+
+      // 应用语法高亮
+      this.applyTextSyntaxHighlighting();
+    });
+  }
+
   private syncPreviewScroll() {
     if (this.markdownMode !== "edit") {
       return;
@@ -598,7 +833,7 @@ export class FileViewer {
     if (!this.currentEntry || !this.currentState) {
       return;
     }
-    if (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid") {
+    if (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid" && this.currentState.mode !== "text") {
       return;
     }
 
@@ -606,10 +841,16 @@ export class FileViewer {
     const mode = this.currentState.mode;
     this.currentState = { mode, content: value };
     this.deps.onStateChange(this.currentEntry, this.currentState);
-    if (mode !== "mermaid") {
+
+    if (mode === "markdown") {
       this.schedulePreviewUpdate(value);
+    } else if (mode === "text") {
+      this.updateTextStatus(value);
+      this.scheduleTextUpdate(value);
+    } else {
+      this.updateMarkdownStatus(value);
     }
-    this.updateMarkdownStatus(value);
+
     this.applyDirtyState(true, true);
   }
 
@@ -730,7 +971,7 @@ export class FileViewer {
     return (
       !this.currentEntry ||
       !this.currentState ||
-      (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid") ||
+      (this.currentState.mode !== "markdown" && this.currentState.mode !== "mermaid" && this.currentState.mode !== "text") ||
       !this.dirty
     );
   }
@@ -743,6 +984,7 @@ export class FileViewer {
     if (isMermaid(fileName)) return "mermaid";
     if (isMarkdown(fileName)) return "markdown";
     if (isSvg(fileName)) return "svg";
+    if (isTextFile(fileName)) return "text";
     return "unsupported";
   }
 }
@@ -774,6 +1016,7 @@ function renderMarkdown(markdown: string) {
   let html = "";
   let inCodeBlock = false;
   let codeLang = "";
+  let codeIndent = 0; // Track indentation level of code block
   const codeBuffer: string[] = [];
   let listType: "ul" | "ol" | null = null;
   let paragraph = "";
@@ -802,6 +1045,7 @@ function renderMarkdown(markdown: string) {
     }
     codeBuffer.length = 0;
     codeLang = "";
+    codeIndent = 0;
   };
 
   const pipePlaceholder = "\u0000PIPE\u0000";
@@ -902,6 +1146,7 @@ function renderMarkdown(markdown: string) {
   for (let index = 0; index < lines.length; index++) {
     const rawLine = lines[index];
     const line = rawLine.trimEnd();
+    const trimmed = line.trim(); // Define trimmed early for code block detection
 
     if (!inCodeBlock) {
       const table = tryParseTable(index);
@@ -914,13 +1159,16 @@ function renderMarkdown(markdown: string) {
       }
     }
 
-    if (line.startsWith("```") || line.startsWith("~~~")) {
-      const fenceLang = line.slice(3).trim();
+    if (line.startsWith("```") || line.startsWith("~~~") || trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      // Support both unindented and indented fenced code blocks
+      const indent = line.length - line.trimStart().length;
+      const fenceLang = trimmed.slice(3).trim();
       if (!inCodeBlock) {
         closeParagraph();
         closeList();
         inCodeBlock = true;
         codeLang = fenceLang;
+        codeIndent = indent; // Store the indentation level
       } else {
         flushCode();
         inCodeBlock = false;
@@ -929,11 +1177,15 @@ function renderMarkdown(markdown: string) {
     }
 
     if (inCodeBlock) {
-      codeBuffer.push(rawLine);
+      // Remove the code block's indentation from content lines
+      let contentLine = rawLine;
+      if (codeIndent > 0 && rawLine.startsWith(' '.repeat(codeIndent))) {
+        contentLine = rawLine.slice(codeIndent);
+      }
+      codeBuffer.push(contentLine);
       continue;
     }
 
-    const trimmed = line.trim();
     if (trimmed.length === 0) {
       closeParagraph();
       closeList();
