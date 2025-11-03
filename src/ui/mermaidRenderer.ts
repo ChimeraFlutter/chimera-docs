@@ -282,6 +282,28 @@ export class MermaidRenderer {
 
     wrapper.innerHTML = "";
     wrapper.classList.add("mermaid-rendering");
+
+    // 优先尝试加载已存在的 SVG 文件（对于 .mmd 文件）
+    if (this.currentFilePath && this.currentFilePath.endsWith('.mmd')) {
+      try {
+        const svgPath = this.currentFilePath.replace(/\.mmd$/, '.svg');
+        console.log(`尝试加载已存在的 SVG 文件: ${svgPath}`);
+        const svgContent = await invoke<string>("read_file", { path: svgPath });
+
+        if (svgContent && svgContent.trim().length > 0) {
+          wrapper.classList.remove("mermaid-rendering");
+          const image = this.createImageNode(svgContent);
+          wrapper.appendChild(image);
+          console.log(`✅ 成功加载现有 SVG 文件: ${svgPath}`);
+          this.notify.show("已加载现有 SVG 文件");
+          return;
+        }
+      } catch (error) {
+        // SVG 文件不存在或读取失败，继续使用 mmdc 渲染
+        console.log(`SVG 文件不存在或读取失败，将使用 mmdc 渲染:`, error);
+      }
+    }
+
     try {
       const result = await invoke<MermaidPreviewResponse>("render_mermaid_from_content", {
         content: source,
