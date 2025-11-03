@@ -653,3 +653,180 @@ pre[data-mermaid] {
   background: rgba(149, 166, 217, 0.25);
   border-color: rgba(149, 166, 217, 0.5);
 }
+
+/* mmdc 路径配置界面样式 */
+.mermaid-path-config {
+  background: #1f232a;
+  border: 1px solid #242833;
+  border-radius: 8px;
+  padding: 20px;
+  margin: 16px 0;
+  max-width: 600px;
+}
+
+.mermaid-path-config h3 {
+  margin: 0 0 12px 0;
+  color: #e1e5e9;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.mermaid-path-config p {
+  margin: 0 0 20px 0;
+  color: #8b949e;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.mermaid-config-form .input-group {
+  margin-bottom: 16px;
+}
+
+.mermaid-config-form label {
+  display: block;
+  margin-bottom: 6px;
+  color: #c9d1d9;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.mermaid-config-form .input-container {
+  display: flex;
+  gap: 8px;
+}
+
+.mermaid-config-form input[type="text"] {
+  flex: 1;
+  background: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  font-size: 14px;
+  padding: 8px 12px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.mermaid-config-form input[type="text"]:focus {
+  border-color: #58a6ff;
+}
+
+.mermaid-config-form .browse-btn {
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 8px 16px;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.mermaid-config-form .browse-btn:hover {
+  background: #30363d;
+  border-color: #6e7681;
+}
+
+.mermaid-config-form .path-hints {
+  margin-top: 16px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: #161b22;
+}
+
+.mermaid-config-form .path-hints summary {
+  padding: 12px;
+  cursor: pointer;
+  color: #58a6ff;
+  font-size: 14px;
+  font-weight: 500;
+  outline: none;
+}
+
+.mermaid-config-form .path-hints summary:hover {
+  color: #79c0ff;
+}
+
+.mermaid-config-form .path-hints ul {
+  margin: 0;
+  padding: 0 12px 12px 32px;
+  list-style: disc;
+}
+
+.mermaid-config-form .path-hints li {
+  margin-bottom: 4px;
+  color: #8b949e;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.mermaid-config-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+
+.mermaid-config-btn {
+  background: #238636;
+  border: 1px solid rgba(240, 246, 252, 0.1);
+  border-radius: 6px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 8px 16px;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.mermaid-config-btn:hover {
+  background: #2ea043;
+  border-color: rgba(240, 246, 252, 0.2);
+}
+
+.save-config-btn {
+  background: #238636;
+  border: 1px solid rgba(240, 246, 252, 0.1);
+  border-radius: 6px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 8px 16px;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.save-config-btn:hover {
+  background: #2ea043;
+  border-color: rgba(240, 246, 252, 0.2);
+}
+
+.clear-config-btn {
+  background: #da3633;
+  border: 1px solid rgba(240, 246, 252, 0.1);
+  border-radius: 6px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 8px 16px;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.clear-config-btn:hover {
+  background: #f85149;
+  border-color: rgba(240, 246, 252, 0.2);
+}
+
+.cancel-config-btn {
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #c9d1d9;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 8px 16px;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.cancel-config-btn:hover {
+  background: #30363d;
+  border-color: #6e7681;
+}

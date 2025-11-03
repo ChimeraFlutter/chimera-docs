@@ -134,9 +134,21 @@ export class MermaidRenderer {
   }
 
   private async ensureMermaid(): Promise<boolean> {
-    // 检查 mmdc 是否可用
+    // 首先尝试使用 Tauri shell 插件检查 mmdc
+    try {
+      const available = await invoke<boolean>("check_mmdc_with_shell");
+      if (available) {
+        console.log("✅ mmdc 通过 Tauri shell 插件可用");
+        return true;
+      }
+    } catch (error) {
+      console.warn("Tauri shell 插件检查失败，回退到传统检查:", error);
+    }
+
+    // 回退到传统的 PATH 检查
     try {
       await invoke<boolean>("check_mmdc_available");
+      console.log("✅ mmdc 通过传统 PATH 检查可用");
       return true;
     } catch (error) {
       console.error("mmdc 不可用", error);
@@ -149,7 +161,101 @@ export class MermaidRenderer {
       return;
     }
     this.loadFailed = true;
-    this.notify.show("Mermaid 渲染工具不可用，请先安装 @mermaid-js/mermaid-cli");
+    this.notify.show("Mermaid 渲染工具不可用，请查看图表区域获取安装指导");
+  }
+
+  private getMmdcInstallHelp(): string {
+    return `未找到 mmdc 命令（Mermaid 渲染工具）
+
+请选择以下方式之一安装：
+
+1️⃣ 使用 npm（推荐）：
+   npm install -g @mermaid-js/mermaid-cli
+
+2️⃣ 使用 Homebrew（macOS）：
+   brew install mermaid-cli
+
+3️⃣ 使用 yarn：
+   yarn global add @mermaid-js/mermaid-cli
+
+🔧 高级选项：
+• 如果已安装但应用无法找到，可以手动指定 mmdc 路径
+• 点击下方"手动配置路径"按钮设置自定义路径
+
+安装后请重启应用，或点击"重试"按钮重新尝试渲染。`;
+  }
+
+  private getRenderErrorHelp(errorMessage: string, _source: string): string {
+    // 分析错误类型并提供针对性建议
+    if (errorMessage.includes("未找到 mmdc 命令") || errorMessage.includes("No such file or directory")) {
+      return this.getMmdcInstallHelp();
+    }
+
+    if (errorMessage.includes("Node.js 环境��失") || errorMessage.includes("node: No such file or directory")) {
+      return `Node.js 环境缺失
+
+错误详情：${errorMessage}
+
+💡 mmdc 是基于 Node.js 的工具，需要 Node.js 环境才能运行。
+
+解决方案：
+1️⃣ 安装 Node.js（推荐）：
+   • 官网下载：https://nodejs.org/
+   • 选择 LTS 版本（推荐 v18 或 v20）
+
+2️⃣ 使用包管理器安装：
+   • macOS：brew install node
+   • Ubuntu：sudo apt install nodejs npm
+   • Windows：下载并安装 .msi 文件
+
+3️⃣ 使用版本管理器：
+   • nvm：nvm install node
+   • fnm：fnm install node
+
+安装完成后请重启应用，然后点击"重试"重新渲染。`;
+    }
+
+    if (errorMessage.includes("权限") || errorMessage.includes("permission") || errorMessage.includes("Permission denied")) {
+      return `Mermaid 渲染权限错误
+
+错误详情：${errorMessage}
+
+解决方案：
+1️⃣ 确保已安装 @mermaid-js/mermaid-cli
+2️⃣ 尝试重新安装：npm install -g @mermaid-js/mermaid-cli --force
+3️⃣ 检查文件权限：chmod +x $(which mmdc)
+4️⃣ 重启应用后重试
+
+💡 如果问题持续存在，可能是系统权限限制。`;
+    }
+
+    if (errorMessage.includes("语法") || errorMessage.includes("syntax") || errorMessage.includes("Parse error")) {
+      return `Mermaid 语法错误
+
+错误详情：${errorMessage}
+
+常见问题：
+1️⃣ 检查图表语法是否正确
+2️⃣ 确保所有节点和连接定义完整
+3️⃣ 检查是否有未闭合的括号或引号
+4️⃣ 查看官方文档：https://mermaid.js.org/
+
+💡 请修正语法后点击"重试"重新渲染。`;
+    }
+
+    // 通用错误处理
+    return `Mermaid 渲染失败
+
+错误详情：${errorMessage}
+
+建议解决方案：
+1️⃣ 检查 Mermaid 代码语法
+2️⃣ 确保网络连接正常（某些图表需要）
+3️⃣ 尝试简化图表复杂度
+4️⃣ 点击"重试"重新渲染
+5️⃣ 重启应用
+
+如需技术支持，请提供上述错误详情。`;
   }
 
   private prepareWrapper(block: HTMLElement) {
@@ -194,7 +300,7 @@ export class MermaidRenderer {
       wrapper.classList.remove("mermaid-rendering");
       console.error("Mermaid 渲染失败", error);
       const errorMessage = (error as Error).message ?? "未知错误";
-      this.showError(wrapper, `Mermaid 渲染失败: ${errorMessage}`, () => {
+      this.showError(wrapper, this.getRenderErrorHelp(errorMessage, source), () => {
         void this.retryWrapper(wrapper);
       }, source);
       this.notify.show(`Mermaid 渲染失败: ${errorMessage}`);
@@ -220,7 +326,7 @@ export class MermaidRenderer {
     if (!mmdcAvailable) {
       this.showLoadErrorOnce();
       for (const wrapper of wrappers) {
-        this.showError(wrapper, "未检测到 mmdc 命令。请先安装 @mermaid-js/mermaid-cli（npm install -g @mermaid-js/mermaid-cli）。", () => {
+        this.showError(wrapper, this.getMmdcInstallHelp(), () => {
           void this.retryWrapper(wrapper);
         });
       }
@@ -293,7 +399,10 @@ export class MermaidRenderer {
     text.textContent = message;
     container.appendChild(text);
 
-    if (retry || this.isAIEnabled()) {
+    // 检查是否是 mmdc 相关错误
+    const isMmdcError = message.includes("mmdc") || message.includes("Mermaid 渲染工具");
+
+    if (retry || this.isAIEnabled() || isMmdcError) {
       const actions = document.createElement("div");
       actions.className = "mermaid-error-actions";
 
@@ -309,6 +418,20 @@ export class MermaidRenderer {
           void retry();
         });
         actions.appendChild(retryButton);
+      }
+
+      // 手动配置路径按钮（仅针对 mmdc 错误）
+      if (isMmdcError) {
+        const configButton = document.createElement("button");
+        configButton.type = "button";
+        configButton.className = "mermaid-config-btn";
+        configButton.textContent = "手动配置路径";
+        configButton.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void this.showMmdcPathConfig(wrapper);
+        });
+        actions.appendChild(configButton);
       }
 
       // AI修复按钮
@@ -631,5 +754,154 @@ export class MermaidRenderer {
     void this.renderWithApi(wrapper);
 
     this.notify.show("已应用AI修复的内容");
+  }
+
+  private async showMmdcPathConfig(wrapper: HTMLElement) {
+    // 清空wrapper并显示配置界面
+    wrapper.innerHTML = "";
+    wrapper.classList.remove("mermaid-error-state");
+    wrapper.classList.add("mermaid-config-state");
+
+    const configContainer = document.createElement("div");
+    configContainer.className = "mermaid-path-config";
+
+    const title = document.createElement("h3");
+    title.textContent = "配置 mmdc 路径";
+    configContainer.appendChild(title);
+
+    const description = document.createElement("p");
+    description.textContent = "如果应用无法自动找到 mmdc 命令，您可以手动指定其完整路径。";
+    configContainer.appendChild(description);
+
+    // 获取当前配置的路径
+    let currentPath = "";
+    try {
+      currentPath = (await invoke<string | null>("get_custom_mmdc_path")) || "";
+    } catch (error) {
+      console.error("获取自定义 mmdc 路径失败:", error);
+    }
+
+    const form = document.createElement("div");
+    form.className = "mermaid-config-form";
+
+    // 路径输入
+    const inputGroup = document.createElement("div");
+    inputGroup.className = "input-group";
+
+    const label = document.createElement("label");
+    label.textContent = "mmdc 可执行文件路径:";
+    label.htmlFor = "mmdc-path-input";
+    inputGroup.appendChild(label);
+
+    const inputContainer = document.createElement("div");
+    inputContainer.className = "input-container";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = "mmdc-path-input";
+    input.placeholder = "/opt/homebrew/bin/mmdc";
+    input.value = currentPath;
+    inputContainer.appendChild(input);
+
+    const browseButton = document.createElement("button");
+    browseButton.type = "button";
+    browseButton.className = "browse-btn";
+    browseButton.textContent = "浏览";
+    browseButton.addEventListener("click", async () => {
+      try {
+        const selected = await invoke<string | null>("pick_mmdc_file");
+        if (selected) {
+          input.value = selected;
+        }
+      } catch (error) {
+        console.error("选择文件失败:", error);
+        this.notify.show("选择文件失败");
+      }
+    });
+    inputContainer.appendChild(browseButton);
+
+    inputGroup.appendChild(inputContainer);
+    form.appendChild(inputGroup);
+
+    // 常见路径提示
+    const hints = document.createElement("details");
+    hints.className = "path-hints";
+    hints.innerHTML = `
+      <summary>常见安装路径参考</summary>
+      <ul>
+        <li>macOS Homebrew (ARM64): /opt/homebrew/bin/mmdc</li>
+        <li>macOS Homebrew (Intel): /usr/local/bin/mmdc</li>
+        <li>Linux: /usr/bin/mmdc 或 /usr/local/bin/mmdc</li>
+        <li>npm 全局安装: npm root -g 查找路径，然后加上 /.bin/mmdc</li>
+        <li>yarn 全局安装: yarn global bin 查找路径，然后加上 /mmdc</li>
+      </ul>
+    `;
+    form.appendChild(hints);
+
+    configContainer.appendChild(form);
+
+    // 按钮组
+    const actions = document.createElement("div");
+    actions.className = "mermaid-config-actions";
+
+    const saveButton = document.createElement("button");
+    saveButton.type = "button";
+    saveButton.className = "save-config-btn";
+    saveButton.textContent = "保存";
+    saveButton.addEventListener("click", async () => {
+      const path = input.value.trim();
+      if (!path) {
+        this.notify.show("请输入路径");
+        return;
+      }
+
+      try {
+        await invoke("set_custom_mmdc_path", { path });
+        this.notify.show("配置已保存，正在重新尝试渲染...");
+        // 清除错误状态并重新渲染
+        wrapper.classList.remove("mermaid-config-state");
+        void this.renderWithApi(wrapper);
+      } catch (error) {
+        console.error("保存配置失败:", error);
+        this.notify.show(`保存配置失败: ${error}`);
+      }
+    });
+    actions.appendChild(saveButton);
+
+    const clearButton = document.createElement("button");
+    clearButton.type = "button";
+    clearButton.className = "clear-config-btn";
+    clearButton.textContent = "清除配置";
+    clearButton.addEventListener("click", async () => {
+      try {
+        await invoke("clear_custom_mmdc_path");
+        input.value = "";
+        this.notify.show("已清除自定义配置，将使用自动检测");
+      } catch (error) {
+        console.error("清除配置失败:", error);
+        this.notify.show("清除配置失败");
+      }
+    });
+    actions.appendChild(clearButton);
+
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.className = "cancel-config-btn";
+    cancelButton.textContent = "取消";
+    cancelButton.addEventListener("click", () => {
+      wrapper.classList.remove("mermaid-config-state");
+      wrapper.classList.add("mermaid-error-state");
+      // 重新显示错误界面
+      void this.showError(wrapper, this.getMmdcInstallHelp(), () => {
+        void this.renderWithApi(wrapper);
+      });
+    });
+    actions.appendChild(cancelButton);
+
+    configContainer.appendChild(actions);
+    wrapper.appendChild(configContainer);
+
+    // 聚焦到输入框
+    input.focus();
   }
 }

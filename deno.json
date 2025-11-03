@@ -1,0 +1,8 @@
+{
+  "tasks": {
+    "tauri": "cargo tauri",
+    "dev": "npx vite",
+    "build": "npx tsc && npx vite build"
+  },
+  "imports": {}
+}

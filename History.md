@@ -356,5 +356,14 @@ deno task tauri ios build
 
 ### 总结：
 
-我
+* **开发模式**：使用 `deno task tauri dev` 进行桌面开发，或者使用 `deno task tauri android dev` 和 `deno task tauri ios dev` 进行移动端开发。
+* **打包应用**：使用 `deno task tauri build` 或者平台特定命令生成打包文件。
+
 如果一切顺利，你应该能够看到 Tauri 应用在模拟器或者设备上运行！有任何问题，随时告诉我！
+
+使用 Deno 官方命令安装插件
+Deno 的 npm: 模块可以直接安装 npm 包：
+deno add npm:@tauri-apps/plugin-shell
+这会自动把依赖写入 deno.json 中。
+⚠️ 你的模板已经在用 deno install 方式拉包，
+所以更推荐用 deno add 而不是 npm install。

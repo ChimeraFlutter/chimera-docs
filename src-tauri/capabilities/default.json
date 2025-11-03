@@ -11,7 +11,10 @@
     "fs:read-all",
     "fs:write-all",
     "shell:allow-execute",
-    "shell:allow-spawn"
+    "shell:allow-spawn",
+    "shell:allow-open",
+    "shell:allow-stdin-write",
+    "shell:allow-kill"
   ],
   "scope": {
     "allow": [
@@ -26,6 +29,46 @@
       },
       {
         "path": "$TEMP/**"
+      },
+      {
+        "cmd": "mmdc",
+        "args": true
+      },
+      {
+        "cmd": "npm",
+        "args": true
+      },
+      {
+        "cmd": "yarn",
+        "args": true
+      },
+      {
+        "cmd": "yarnpkg",
+        "args": true
+      },
+      {
+        "cmd": "node",
+        "args": true
+      },
+      {
+        "cmd": "nodejs",
+        "args": true
+      },
+      {
+        "cmd": "python3",
+        "args": true
+      },
+      {
+        "cmd": "python",
+        "args": true
+      },
+      {
+        "cmd": "pkill",
+        "args": true
+      },
+      {
+        "cmd": "killall",
+        "args": true
       }
     ]
   }

@@ -174,3 +174,20 @@
 .tree-children.hidden {
   display: none;
 }
+
+/* Reveal animation for folder links */
+.tree-node.revealed {
+  animation: reveal-highlight 1.5s ease-out;
+}
+
+@keyframes reveal-highlight {
+  0% {
+    background-color: #4a7cc7;
+  }
+  50% {
+    background-color: #3d6df2;
+  }
+  100% {
+    background-color: transparent;
+  }
+}

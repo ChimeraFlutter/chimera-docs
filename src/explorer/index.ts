@@ -536,4 +536,93 @@ export class Explorer {
     }
     return null;
   }
+
+  /**
+   * Reveal and highlight a folder in the explorer
+   * @param path - Absolute path to the folder
+   * @returns Promise<boolean> - true if successful, false otherwise
+   */
+  async revealInExplorer(path: string): Promise<boolean> {
+    // Validate that we have a workspace root
+    if (!this.workspaceRoot) {
+      console.error("Cannot reveal in explorer: no workspace root");
+      return false;
+    }
+
+    // Normalize paths for comparison
+    const normalizedPath = normalizePathForComparison(path);
+    const normalizedRoot = normalizePathForComparison(this.workspaceRoot);
+
+    // Check if path is within workspace
+    if (!normalizedPath.startsWith(normalizedRoot)) {
+      console.error("Path is not within workspace:", path);
+      return false;
+    }
+
+    try {
+      // Get entry info to verify it exists and is a directory
+      const entry = await invoke<FsEntry>("path_info", { path });
+      if (entry.kind !== "directory") {
+        console.error("Path is not a directory:", path);
+        return false;
+      }
+
+      // Build path hierarchy from root to target
+      const pathSegments: string[] = [];
+      let currentPath = path;
+
+      while (currentPath && normalizePathForComparison(currentPath) !== normalizedRoot) {
+        pathSegments.unshift(currentPath);
+        const parent = getParentDirectory(currentPath);
+        if (!parent) break;
+        currentPath = parent;
+      }
+
+      // Expand folders from root to target
+      for (const segmentPath of pathSegments) {
+        const node = this.findNodeByPath(segmentPath);
+        if (!node) {
+          console.error("Cannot find node for path:", segmentPath);
+          return false;
+        }
+
+        // Only expand if it's a directory and not already expanded
+        if (node.dataset.kind === "directory" && node.dataset.expanded !== "true") {
+          const segmentEntry: FsEntry = {
+            name: node.dataset.name || extractName(segmentPath),
+            path: segmentPath,
+            kind: "directory",
+          };
+          await this.toggleDirectory(node, segmentEntry);
+        }
+      }
+
+      // Find the target node again (it should be visible now)
+      const targetNode = this.findNodeByPath(path);
+      if (!targetNode) {
+        console.error("Target node not found after expansion:", path);
+        return false;
+      }
+
+      // Select and highlight the node
+      this.selectNode(targetNode);
+
+      // Scroll into view with smooth behavior
+      targetNode.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+
+      // Add temporary highlight animation
+      targetNode.classList.add("revealed");
+      setTimeout(() => {
+        targetNode.classList.remove("revealed");
+      }, 1500);
+
+      return true;
+    } catch (error) {
+      console.error("Failed to reveal in explorer:", error);
+      return false;
+    }
+  }
 }

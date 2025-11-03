@@ -1,9 +1,10 @@
 use futures::channel::oneshot;
+use log::info;
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
@@ -11,6 +12,227 @@ use std::{
 use tauri::Window;
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use which::which;
+
+/// 查找 node 命令的函数
+fn find_node() -> Result<PathBuf, String> {
+    // 首先尝试系统 PATH 查找
+    if let Ok(path) = which("node") {
+        println!("在系统 PATH 中找到 node: {:?}", path);
+        return Ok(path);
+    }
+
+    // 常见的 node 安装路径
+    let common_paths = vec![
+        // macOS Homebrew paths
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        // Linux/Unix paths
+        "/usr/bin/node",
+        "/usr/local/bin/node",
+        "/snap/bin/node",
+        // Windows paths
+        "C:\\Program Files\\nodejs\\node.exe",
+        "C:\\Program Files (x86)\\nodejs\\node.exe",
+    ];
+
+    for path_str in common_paths {
+        let path = PathBuf::from(path_str);
+        if path.exists() && path.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if fs::metadata(&path).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false) {
+                    return Ok(path);
+                }
+            }
+            #[cfg(windows)]
+            {
+                if path.extension().and_then(|s| s.to_str()) == Some("exe") {
+                    return Ok(path);
+                }
+            }
+        }
+    }
+
+    Err(format!(
+        "未找到 node 命令。mmdc 需要 node 环境才能运行。\n\
+        请安装 Node.js：\n\
+        • 官网下载：https://nodejs.org/\n\
+        • 使用 Homebrew：brew install node\n\
+        • 使用 nvm：nvm install node"
+    ))
+}
+
+/// 增强的 mmdc 命令查找函数，支持多路径查找和沙箱环境
+fn find_mmdc() -> Result<PathBuf, String> {
+    println!("正在查找 mmdc 命令...");
+
+    // 首先检查 node 依赖
+    println!("检查 node 依赖...");
+    if let Err(node_error) = find_node() {
+        println!("Node 检查失败: {}", node_error);
+        return Err(format!("Node.js 环境缺失\n\n{}\n\nmmdc 需要 Node.js 环境才能运行。", node_error));
+    }
+    println!("Node.js 环境检查通过");
+
+    // 优先使用系统 PATH 查找
+    println!("优先检查系统 PATH 中的 mmdc...");
+    if let Ok(path) = which("mmdc") {
+        println!("✅ 在系统 PATH 中找到 mmdc: {:?}", path);
+        return Ok(path);
+    }
+    println!("系统 PATH 中未找到 mmdc，开始检查固定路径...");
+
+    // 然后检查用户自定义的路径
+    if let Some(custom_path) = read_custom_mmdc_path() {
+        println!("使用用户自定义的 mmdc 路径: {:?}", custom_path);
+        return Ok(custom_path);
+    }
+
+    // 扩展的 mmdc 安装路径，适应沙箱环境
+    let common_paths = vec![
+        // macOS Homebrew paths (ARM64 和 Intel)
+        "/opt/homebrew/bin/mmdc",
+        "/usr/local/bin/mmdc",
+        "/opt/homebrew/lib/node_modules/.bin/mmdc",
+        "/usr/local/lib/node_modules/.bin/mmdc",
+        // Linux/Unix paths
+        "/usr/bin/mmdc",
+        "/usr/local/bin/mmdc",
+        "/snap/bin/mmdc",
+        "/usr/lib/node_modules/.bin/mmdc",
+        // npm global install paths (更多可能的位置)
+        "/usr/local/bin/node_modules/.bin/mmdc",
+        "/opt/homebrew/lib/node_modules/.bin/mmdc",
+        "/home/linuxbrew/.linuxbrew/bin/mmdc",
+        "/home/linuxbrew/.linuxbrew/lib/node_modules/.bin/mmdc",
+        // Windows paths (will be checked on Windows systems)
+        "C:\\Program Files\\nodejs\\node_modules\\.bin\\mmdc.cmd",
+        "C:\\Program Files (x86)\\nodejs\\node_modules\\.bin\\mmdc.cmd",
+        "%APPDATA%\\npm\\mmdc.cmd",
+        "%LOCALAPPDATA%\\npm\\mmdc.cmd",
+    ];
+
+    for path_str in common_paths {
+        let path = PathBuf::from(path_str);
+        println!("检查路径: {:?}", path);
+
+        if path.exists() && path.is_file() {
+            println!("找到文件: {:?}", path);
+
+            // 检查文件是否可执行
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if fs::metadata(&path).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false) {
+                    println!("文件可执行，返回路径: {:?}", path);
+                    return Ok(path);
+                } else {
+                    println!("文件不可执行，权限: {:?}", fs::metadata(&path).map(|m| m.permissions().mode()));
+                }
+            }
+            #[cfg(windows)]
+            {
+                if path.extension().and_then(|s| s.to_str()) == Some("cmd") ||
+                   path.extension().and_then(|s| s.to_str()) == Some("exe") {
+                    println!("Windows 可执行文件，返回路径: {:?}", path);
+                    return Ok(path);
+                }
+            }
+        } else {
+            println!("路径不存在或不是文件: {:?}", path);
+        }
+    }
+
+    // 如果都找不到，尝试通过 npm 全局路径查找
+    println!("尝试通过 npm 全局路径查找 mmdc...");
+    if let Ok(output) = Command::new("npm").arg("root").arg("-g").output() {
+        if let Ok(npm_root) = String::from_utf8(output.stdout) {
+            let npm_root = npm_root.trim();
+            println!("npm 全局模块路径: {}", npm_root);
+
+            let npm_mmdc = PathBuf::from(npm_root).join(".bin/mmdc");
+            println!("检查 npm 全局 mmdc 路径: {:?}", npm_mmdc);
+
+            #[cfg(unix)]
+            {
+                if npm_mmdc.exists() && npm_mmdc.is_file() {
+                    use std::os::unix::fs::PermissionsExt;
+                    if fs::metadata(&npm_mmdc).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false) {
+                        println!("在 npm 全局路径中找到可执行的 mmdc: {:?}", npm_mmdc);
+                        return Ok(npm_mmdc);
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                let npm_mmdc_bat = npm_mmdc.with_extension("cmd");
+                if npm_mmdc_bat.exists() && npm_mmdc_bat.is_file() {
+                    println!("在 npm 全局路径中找到 Windows mmdc: {:?}", npm_mmdc_bat);
+                    return Ok(npm_mmdc_bat);
+                }
+            }
+        } else {
+            println!("无法解析 npm 输出");
+        }
+    } else {
+        println!("无法执行 npm root -g 命令");
+    }
+
+    // 最后尝试使用 yarn 全局路径
+    println!("尝试通过 yarn 全局路径查找 mmdc...");
+    if let Ok(output) = Command::new("yarn").arg("global").arg("bin").output() {
+        if let Ok(yarn_bin) = String::from_utf8(output.stdout) {
+            let yarn_bin = yarn_bin.trim();
+            println!("yarn 全局 bin 路径: {}", yarn_bin);
+
+            let yarn_mmdc = PathBuf::from(yarn_bin).join("mmdc");
+            println!("检查 yarn 全局 mmdc 路径: {:?}", yarn_mmdc);
+
+            if yarn_mmdc.exists() && yarn_mmdc.is_file() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if fs::metadata(&yarn_mmdc).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false) {
+                        println!("在 yarn 全局路径中找到可执行的 mmdc: {:?}", yarn_mmdc);
+                        return Ok(yarn_mmdc);
+                    }
+                }
+                #[cfg(windows)]
+                {
+                    if yarn_mmdc.extension().and_then(|s| s.to_str()) == Some("cmd") ||
+                       yarn_mmdc.extension().and_then(|s| s.to_str()) == Some("exe") {
+                        println!("在 yarn 全局路径中找到 Windows mmdc: {:?}", yarn_mmdc);
+                        return Ok(yarn_mmdc);
+                    }
+                }
+            }
+        }
+    }
+
+    let error_msg = format!(
+        "未找到 mmdc 命令。请确保已安装 @mermaid-js/mermaid-cli：\n\
+        \n\
+        安装方法：\n\
+        • npm: npm install -g @mermaid-js/mermaid-cli\n\
+        • yarn: yarn global add @mermaid-js/mermaid-cli\n\
+        • Homebrew (macOS): brew install mermaid-cli\n\
+        \n\
+        如果已安装但仍然出现此错误：\n\
+        1. 重启应用程序\n\
+        2. 检查 mmdc 是否在系统 PATH 中\n\
+        3. 尝试重新安装 Mermaid CLI\n\
+        \n\
+        检测到的常见路径（均不存在）:\n\
+        - /opt/homebrew/bin/mmdc (macOS Homebrew ARM64)\n\
+        - /usr/local/bin/mmdc (macOS Homebrew Intel)\n\
+        - /usr/bin/mmdc (Linux)\n\
+        - npm 全局模块目录"
+    );
+
+    println!("{}", error_msg);
+    Err(error_msg)
+}
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +261,7 @@ struct HistoryEntry {
 #[serde(rename_all = "camelCase")]
 struct MermaidCacheMetadata {
     content_hash: String,
+    last_modified: Option<u64>, // 文件最后修改时间
     rendered_at: u64,
     mmdc_version: Option<String>,
     error: Option<String>,
@@ -176,6 +399,24 @@ fn current_timestamp() -> u64 {
         .as_secs()
 }
 
+fn get_file_modified_time(path: &Path) -> Result<Option<u64>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let metadata = std::fs::metadata(path)
+        .map_err(|err| format!("获取文件元数据失败: {}", err))?;
+
+    let modified = metadata.modified()
+        .map_err(|err| format!("获取文件修改时间失败: {}", err))?;
+
+    let timestamp = modified.duration_since(UNIX_EPOCH)
+        .map_err(|_| "文件修改时间早于系统时间".to_string())?
+        .as_secs();
+
+    Ok(Some(timestamp))
+}
+
 fn mermaid_cache_directory(
     source_file: &Path,
     workspace_root: Option<&Path>,
@@ -270,8 +511,17 @@ fn render_mermaid_svg_sync(
     let svg_path = cache_dir.join(format!("{}.svg", path_hash));
     let meta_path = cache_dir.join(format!("{}.json", path_hash));
 
+    // 获取文件的当前修改时间
+    let current_file_mtime = get_file_modified_time(&path)?;
+
     if let Some(metadata) = read_mermaid_cache_metadata(&meta_path)? {
-        if metadata.content_hash == content_hash && metadata.error.is_none() && svg_path.exists() {
+        // 检查文件修改时间、内容哈希和错误状态
+        let file_unchanged = match (metadata.last_modified, current_file_mtime) {
+            (Some(cached_mtime), Some(current_mtime)) => cached_mtime == current_mtime,
+            _ => false, // 如果缺少时间戳信息，则认为文件已变更
+        };
+
+        if file_unchanged && metadata.content_hash == content_hash && metadata.error.is_none() && svg_path.exists() {
             let svg = fs::read_to_string(&svg_path)
                 .map_err(|err| format!("读取缓存 SVG 失败：{}", err))?;
             return Ok(MermaidRenderResult {
@@ -282,9 +532,7 @@ fn render_mermaid_svg_sync(
         }
     }
 
-    let mmdc_path = which("mmdc").map_err(|_| {
-        "未检测到 mmdc 命令。请先安装 @mermaid-js/mermaid-cli（npm install -g @mermaid-js/mermaid-cli）。".to_string()
-    })?;
+    let mmdc_path = find_mmdc()?;
 
     let version_output = Command::new(&mmdc_path)
         .arg("--version")
@@ -311,6 +559,7 @@ fn render_mermaid_svg_sync(
         }
         let metadata = MermaidCacheMetadata {
             content_hash,
+            last_modified: current_file_mtime,
             rendered_at: current_timestamp(),
             mmdc_version: version_output,
             error: Some(stderr.clone()),
@@ -323,6 +572,7 @@ fn render_mermaid_svg_sync(
         fs::read_to_string(&svg_path).map_err(|err| format!("读取生成的 SVG 失败：{}", err))?;
     let metadata = MermaidCacheMetadata {
         content_hash,
+        last_modified: current_file_mtime,
         rendered_at: current_timestamp(),
         mmdc_version: version_output,
         error: None,
@@ -368,9 +618,26 @@ fn render_mermaid_from_content_sync(
     let svg_path = cache_dir.join(format!("{}.svg", cache_key));
     let meta_path = cache_dir.join(format!("{}.json", cache_key));
 
+    // 对于基于内容的渲染，检查文件路径的时间戳（如果可用）
+    let current_file_mtime = if let Some(ref path_str) = file_path {
+        let path_buf = PathBuf::from(path_str);
+        get_file_modified_time(&path_buf)?
+    } else {
+        None
+    };
+
     // 检查缓存
     if let Some(metadata) = read_mermaid_cache_metadata(&meta_path)? {
-        if metadata.content_hash == content_hash && metadata.error.is_none() && svg_path.exists() {
+        // 对于基于内容的渲染，优先检查内容哈希
+        // 如果有文件路径且时间戳不匹配，则重新渲染
+        let should_use_cache = if let (Some(cached_mtime), Some(current_mtime)) = (metadata.last_modified, current_file_mtime) {
+            cached_mtime == current_mtime && metadata.content_hash == content_hash
+        } else {
+            // 如果没有时间戳信息，仅检查内容哈希
+            metadata.content_hash == content_hash
+        };
+
+        if should_use_cache && metadata.error.is_none() && svg_path.exists() {
             let svg = fs::read_to_string(&svg_path)
                 .map_err(|err| format!("读取缓存 SVG 失败：{}", err))?;
             return Ok(MermaidRenderResult {
@@ -382,9 +649,7 @@ fn render_mermaid_from_content_sync(
     }
 
     // 检查 mmdc 命令
-    let mmdc_path = which("mmdc").map_err(|_| {
-        "未检测到 mmdc 命令。请先安装 @mermaid-js/mermaid-cli（npm install -g @mermaid-js/mermaid-cli）。".to_string()
-    })?;
+    let mmdc_path = find_mmdc()?;
 
     let version_output = Command::new(&mmdc_path)
         .arg("--version")
@@ -422,6 +687,7 @@ fn render_mermaid_from_content_sync(
         }
         let metadata = MermaidCacheMetadata {
             content_hash,
+            last_modified: current_file_mtime,
             rendered_at: current_timestamp(),
             mmdc_version: version_output,
             error: Some(stderr.clone()),
@@ -436,6 +702,7 @@ fn render_mermaid_from_content_sync(
     // 写入缓存元数据
     let metadata = MermaidCacheMetadata {
         content_hash,
+        last_modified: current_file_mtime,
         rendered_at: current_timestamp(),
         mmdc_version: version_output,
         error: None,
@@ -841,7 +1108,20 @@ fn get_default_mermaid_cache_dir() -> Result<PathBuf, String> {
 
 #[tauri::command]
 async fn check_mmdc_available() -> bool {
-    which("mmdc").is_ok()
+    find_mmdc().is_ok()
+}
+
+#[tauri::command]
+async fn get_mmdc_path() -> Result<String, String> {
+    let path = find_mmdc()?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn check_mmdc_with_shell(_app: tauri::AppHandle) -> Result<bool, String> {
+    // 此函数已弃用，改为使用前端 shell 插件直接调用 mmdc
+    // 保留此函数仅为了向后兼容
+    Ok(check_mmdc_available().await)
 }
 
 #[tauri::command]
@@ -1416,8 +1696,398 @@ async fn save_history(entries: Vec<HistoryEntry>) -> Result<(), String> {
         .map_err(|err| err.to_string())?
 }
 
+// 日志相关函数
+fn get_log_file_path() -> Result<PathBuf, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量".to_string())?;
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("XDoc-Typora2")
+            .join("logs")
+            .join("app.log"))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var("APPDATA").map_err(|_| "无法获取 APPDATA 环境变量".to_string())?;
+        Ok(PathBuf::from(appdata)
+            .join("XDoc-Typora2")
+            .join("logs")
+            .join("app.log"))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法获取 HOME 环境变量".to_string())?;
+        Ok(PathBuf::from(home)
+            .join(".config")
+            .join("xdoc-typora2")
+            .join("logs")
+            .join("app.log"))
+    }
+}
+
+fn init_logging() -> Result<(), String> {
+    let log_path = get_log_file_path()?;
+
+    // 确保日志目录存在
+    if let Some(parent) = log_path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("创建日志目录失败: {}", err))?;
+    }
+
+    // 配置 env_logger 输出到文件和控制台
+    env_logger::Builder::from_default_env()
+        .filter_level(log::LevelFilter::Info)
+        .format(|buf, record| {
+            use chrono::Local;
+            let now = Local::now();
+            writeln!(buf,
+                "{} [{}] [{}] {}",
+                now.format("%Y-%m-%d %H:%M:%S"),
+                record.level(),
+                record.target(),
+                record.args()
+            )
+        })
+        .target(env_logger::Target::Pipe(Box::new(fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .map_err(|err| format!("无法打开日志文件: {}", err))?)))
+        .init();
+
+    info!("日志系统初始化完成，日志文件: {:?}", log_path);
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_log_file_path_for_frontend() -> Result<String, String> {
+    get_log_file_path().map(|path| path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn read_log_file() -> Result<String, String> {
+    let log_path = get_log_file_path()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if !log_path.exists() {
+            return Ok("日志文件不存在".to_string());
+        }
+
+        // 只读取最后 10KB 的日志内容
+        let metadata = fs::metadata(&log_path).map_err(|err| err.to_string())?;
+        let file_size = metadata.len();
+
+        if file_size == 0 {
+            return Ok("日志文件为空".to_string());
+        }
+
+        let read_size = std::cmp::min(10240, file_size); // 最多读取 10KB
+        let start_pos = file_size - read_size;
+
+        use std::io::{Seek, SeekFrom, Read};
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .open(&log_path)
+            .map_err(|err| err.to_string())?;
+
+        file.seek(SeekFrom::Start(start_pos)).map_err(|err| err.to_string())?;
+
+        let mut buffer = vec![0u8; read_size as usize];
+        let bytes_read = file.read(&mut buffer).map_err(|err| err.to_string())?;
+
+        let content = String::from_utf8_lossy(&buffer[..bytes_read]).to_string();
+
+        // 如果不是从文件开头开始读取，去掉第一行（可能是不完整的）
+        if start_pos > 0 {
+            if let Some(newline_pos) = content.find('\n') {
+                return Ok(content[newline_pos + 1..].to_string());
+            }
+        }
+
+        Ok(content)
+    }).await.map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+async fn open_log_folder() -> Result<(), String> {
+    let log_path = get_log_file_path()?;
+    let log_dir = log_path.parent().ok_or_else(|| "无法获取日志目录".to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("open")
+            .arg(log_dir)
+            .output()
+            .map_err(|err| format!("打开日志目录失败: {}", err))?;
+
+        if !output.status.success() {
+            return Err("打开日志目录失败".to_string());
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let output = Command::new("explorer")
+            .arg(log_dir)
+            .output()
+            .map_err(|err| format!("打开日志目录失败: {}", err))?;
+
+        if !output.status.success() {
+            return Err("打开日志目录失败".to_string());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let output = Command::new("xdg-open")
+            .arg(log_dir)
+            .output()
+            .map_err(|err| format!("打开日志目录失败: {}", err))?;
+
+        if !output.status.success() {
+            return Err("打开日志目录失败".to_string());
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn write_log_line(line: String) -> Result<(), String> {
+    let log_path = get_log_file_path()?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::fs::OpenOptions;
+        use std::io::Write;
+
+        // 确保日志目录存在
+        if let Some(parent) = log_path.parent() {
+            fs::create_dir_all(parent).map_err(|err| format!("创建日志目录失败: {}", err))?;
+        }
+
+        // 追加写入日志行
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .map_err(|err| format!("无法打开日志文件: {}", err))?;
+
+        file.write_all(line.as_bytes()).map_err(|err| format!("写入日志失败: {}", err))?;
+        file.write_all(b"\n").map_err(|err| format!("写入换行符失败: {}", err))?;
+
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// 获取应用配置目录路径
+fn get_config_dir() -> Result<PathBuf, String> {
+    let app_dir = dirs::config_dir()
+        .ok_or("无法获取配置目录")?
+        .join("xdoc-typora2");
+
+    // 确保配置目录存在
+    fs::create_dir_all(&app_dir).map_err(|err| format!("创建配置目录失败: {}", err))?;
+
+    Ok(app_dir)
+}
+
+/// 获取 mmdc 自定义配置文件路径
+fn get_mmdc_config_path() -> Result<PathBuf, String> {
+    let config_dir = get_config_dir()?;
+    Ok(config_dir.join("mmdc_config.json"))
+}
+
+/// 读取用户自定义的 mmdc 路径配置
+fn read_custom_mmdc_path() -> Option<PathBuf> {
+    if let Ok(config_path) = get_mmdc_config_path() {
+        if config_path.exists() {
+            if let Ok(content) = fs::read_to_string(&config_path) {
+                if let Ok(config) = serde_json::from_str::<serde_json::Value>(&content) {
+                    if let Some(path_str) = config.get("customMmdcPath").and_then(|v| v.as_str()) {
+                        let path = PathBuf::from(path_str);
+                        if path.exists() && path.is_file() {
+                            println!("使用用户自定义的 mmdc 路径: {:?}", path);
+                            return Some(path);
+                        } else {
+                            println!("用户自定义的 mmdc 路径不存在: {:?}", path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 设置用户自定义的 mmdc 路径
+#[tauri::command]
+async fn set_custom_mmdc_path(path: String) -> Result<(), String> {
+    let config_path = get_mmdc_config_path()?;
+
+    // 验证路径是否存在且可执行
+    let path_buf = PathBuf::from(&path);
+    if !path_buf.exists() || !path_buf.is_file() {
+        return Err("指定的路径不存在或不是文件".to_string());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(&path_buf).map(|m| m.permissions().mode() & 0o111 == 0).unwrap_or(true) {
+            return Err("指定的文件不可执行".to_string());
+        }
+    }
+
+    // 读取现有配置
+    let mut config = if config_path.exists() {
+        if let Ok(content) = fs::read_to_string(&config_path) {
+            serde_json::from_str(&content).unwrap_or(serde_json::json!({}))
+        } else {
+            serde_json::json!({})
+        }
+    } else {
+        serde_json::json!({})
+    };
+
+    // 设置新的路径
+    config["customMmdcPath"] = serde_json::Value::String(path);
+
+    // 写入配置文件
+    fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap())
+        .map_err(|err| format!("写入配置文件失败: {}", err))?;
+
+    println!("已保存用户自定义的 mmdc 路径: {:?}", config_path);
+    Ok(())
+}
+
+/// 获取用户自定义的 mmdc 路径配置
+#[tauri::command]
+async fn get_custom_mmdc_path() -> Result<Option<String>, String> {
+    if let Some(path) = read_custom_mmdc_path() {
+        Ok(Some(path.to_string_lossy().to_string()))
+    } else {
+        Ok(None)
+    }
+}
+
+/// 清除用户自定义的 mmdc 路径配置
+#[tauri::command]
+async fn clear_custom_mmdc_path() -> Result<(), String> {
+    let config_path = get_mmdc_config_path()?;
+
+    if config_path.exists() {
+        // 读取现有配置
+        let mut config = if let Ok(content) = fs::read_to_string(&config_path) {
+            serde_json::from_str(&content).unwrap_or(serde_json::json!({}))
+        } else {
+            serde_json::json!({})
+        };
+
+        // 移除自定义路径配置
+        config.as_object_mut().unwrap().remove("customMmdcPath");
+
+        // 如果配置为空，删除配置文件
+        if config.as_object().unwrap().is_empty() {
+            fs::remove_file(&config_path).map_err(|err| format!("删除配置文件失败: {}", err))?;
+        } else {
+            // 否则写入更新后的配置
+            fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap())
+                .map_err(|err| format!("写入配置文件失败: {}", err))?;
+        }
+
+        println!("已清除用户自定义的 mmdc 路径配置");
+    }
+
+    Ok(())
+}
+
+/// 选择 mmdc 可执行文件
+#[tauri::command]
+async fn pick_mmdc_file(window: Window) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let file_path = window
+        .dialog()
+        .file()
+        .add_filter("mmdc 可执行文件", &["mmdc"])
+        .add_filter("可执行文件", &["cmd", "exe", ""])
+        .set_title("选择 mmdc 可执行文件")
+        .blocking_pick_file();
+
+    match file_path {
+        Some(path) => Ok(Some(path.to_string())),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+async fn get_temp_dir() -> Result<String, String> {
+    let temp_dir = std::env::temp_dir();
+    Ok(temp_dir.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn get_temp_file_path(filename: String) -> Result<String, String> {
+    let temp_dir = std::env::temp_dir();
+    let file_path = temp_dir.join(filename);
+    Ok(file_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn write_temp_file(filename: String, content: String) -> Result<(), String> {
+    use std::io::Write;
+
+    let temp_dir = std::env::temp_dir();
+    let file_path = temp_dir.join(filename);
+
+    let mut file = std::fs::File::create(&file_path)
+        .map_err(|err| format!("创建临时文件失败: {}", err))?;
+
+    file.write_all(content.as_bytes())
+        .map_err(|err| format!("写入临时文件失败: {}", err))?;
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn read_temp_file(filename: String) -> Result<String, String> {
+    let temp_dir = std::env::temp_dir();
+    let file_path = temp_dir.join(filename);
+
+    std::fs::read_to_string(&file_path)
+        .map_err(|err| format!("读取临时文件失败: {}", err))
+}
+
+#[tauri::command]
+async fn cleanup_temp_file(filename: String) -> Result<(), String> {
+    let temp_dir = std::env::temp_dir();
+    let file_path = temp_dir.join(filename);
+
+    if file_path.exists() {
+        std::fs::remove_file(&file_path)
+            .map_err(|err| format!("删除临时文件失败: {}", err))?;
+    }
+
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 修复 PATH 环境变量（必须在最早期执行）
+    // 这解决了打包后的 macOS app 无法访问 shell PATH 的问题
+    if let Err(e) = fix_path_env::fix() {
+        eprintln!("Warning: Failed to fix PATH environment: {}", e);
+    }
+
+    // 初始化日志系统
+    if let Err(err) = init_logging() {
+        eprintln!("Failed to initialize logging: {}", err);
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1440,10 +2110,25 @@ pub fn run() {
             render_mermaid_svg,
             render_mermaid_from_content,
             check_mmdc_available,
+            get_mmdc_path,
+            check_mmdc_with_shell,
             get_ai_config,
             start_ai_service,
             fix_mermaid_with_ai,
-            stop_ai_service
+            stop_ai_service,
+            get_log_file_path_for_frontend,
+            read_log_file,
+            open_log_folder,
+            write_log_line,
+            set_custom_mmdc_path,
+            get_custom_mmdc_path,
+            clear_custom_mmdc_path,
+            pick_mmdc_file,
+            get_temp_dir,
+            get_temp_file_path,
+            write_temp_file,
+            read_temp_file,
+            cleanup_temp_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

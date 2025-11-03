@@ -13,12 +13,21 @@ import { setupDragAndDrop } from "./setup/setupDragAndDrop";
 import { setupGlobalGuards } from "./setup/setupGlobalGuards";
 import { setupSidebarControls } from "./setup/setupSidebarControls";
 import { setupSidebarResize } from "./setup/setupSidebarResize";
+import { log } from "./core/services/logger";
 
 const dom = setupDom();
 const notifications = setupNotifications();
 const services = setupServices(dom, notifications, writeClipboardText);
 const workspace = setupWorkspaceState(dom, services, notifications.notify);
-services.fileViewer.setWorkspaceRootResolver(() => workspace.getWorkspaceRootPath());
+services.fileViewer.setLinkClickHandler((entry) => workspace.openFileEntry(entry));
+services.fileViewer.setFolderLinkClickHandler(async (entry) => {
+  const success = await services.explorer.revealInExplorer(entry.path);
+  if (success) {
+    notifications.notify(`已在资源管理器中显示：${entry.name}`);
+  } else {
+    notifications.notify(`无法在资源管理器中定位：${entry.name}`);
+  }
+});
 const folderPicker = setupFolderPicker(workspace, notifications.notify);
 
 const sidebarController = setupSidebarControls(dom);
@@ -35,12 +44,37 @@ setupKeyboardShortcuts(services);
 setupDragAndDrop(dom, workspace, notifications.notify);
 setupGlobalGuards(services);
 
+// 初始化日志系统
+log.info('Application', '应用启动完成', {
+  version: '0.1.0',
+  platform: navigator.platform,
+  userAgent: navigator.userAgent
+});
+
+// 添加全局错误处理
+window.addEventListener('error', (event) => {
+  log.error('GlobalError', '未捕获的错误', {
+    message: event.message,
+    filename: event.filename,
+    lineno: event.lineno,
+    colno: event.colno,
+    stack: event.error?.stack
+  });
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  log.error('GlobalError', '未处理的 Promise 拒绝', {
+    reason: event.reason
+  });
+});
+
 // 应用关闭时清理AI服务
 window.addEventListener("beforeunload", async () => {
   try {
     await workspace.cleanup();
+    log.info('Application', '工作区清理完成');
   } catch (error) {
-    console.error("清理工作区时出错:", error);
+    log.error('Application', '清理工作区时出错', error);
   }
 });
 
@@ -48,9 +82,9 @@ window.addEventListener("beforeunload", async () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     // 页面隐藏时的处理逻辑
-    console.log("页面已隐藏，保持AI服务运行");
+    log.info('Application', '页面已隐藏，保持AI服务运行');
   } else {
     // 页面重新可见时的处理逻辑
-    console.log("页面重新可见");
+    log.info('Application', '页面重新可见');
   }
 });

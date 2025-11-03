@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   FsEntry,
   MarkdownViewMode,
-  MermaidPreviewResponse,
   SvgViewportState,
   ViewerMode,
   ViewerState,
@@ -11,6 +10,7 @@ import { SvgViewport } from "./svgViewport";
 import { StatusBar } from "./statusBar";
 import type { Notification } from "./notification";
 import { isMarkdown, isMermaid, isSvg, isTextFile } from "../core/utils/fileType";
+import { isRelativeLink, resolveRelativePath } from "../core/utils/path";
 import Prism from "prismjs";
 import "prismjs/themes/prism-okaidia.css";
 import "prismjs/plugins/toolbar/prism-toolbar.css";
@@ -56,7 +56,8 @@ export class FileViewer {
   private markdownMode: MarkdownViewMode = "preview";
   private previewFrame: number | null = null;
   private dirty = false;
-  private workspaceRootResolver: (() => string | null) | null = null;
+  private onLinkClick: ((entry: FsEntry) => void) | null = null;
+  private onFolderLinkClick: ((entry: FsEntry) => void) | null = null;
   private mermaidRenderToken = 0;
   private lastMermaidSvg: string | null = null;
   private lastMermaidFromCache = false;
@@ -104,8 +105,13 @@ export class FileViewer {
     this.svgViewport.setStateChangeHandler((state) => this.onSvgViewportChange(state));
   }
 
-  setWorkspaceRootResolver(resolver: () => string | null) {
-    this.workspaceRootResolver = resolver;
+  
+  setLinkClickHandler(handler: (entry: FsEntry) => void) {
+    this.onLinkClick = handler;
+  }
+
+  setFolderLinkClickHandler(handler: (entry: FsEntry) => void) {
+    this.onFolderLinkClick = handler;
   }
 
   get entry() {
@@ -308,6 +314,7 @@ export class FileViewer {
     this.deps.editor.value = content;
 
     this.renderMarkdownImmediate(content, resetScroll);
+    this.setupMarkdownLinkHandler();  // Setup link click handler
 
     this.statusBar.setZoom("—");
     this.setViewerToolsVisible(true);
@@ -672,18 +679,94 @@ export class FileViewer {
     void this.mermaidRenderer.render(this.markdownPane);
   }
 
-  private getWorkspaceRoot(): string | null {
-    if (!this.workspaceRootResolver) {
-      return null;
+  private setupMarkdownLinkHandler() {
+    // Remove previous listener if exists to avoid duplicates
+    const oldHandler = (this.markdownPane as any)._linkClickHandler;
+    if (oldHandler) {
+      this.markdownPane.removeEventListener('click', oldHandler);
     }
-    try {
-      return this.workspaceRootResolver() ?? null;
-    } catch (error) {
-      console.warn("获取工作区根目录失败", error);
-      return null;
+
+    // Create new handler
+    const handler = (event: Event) => {
+      const target = event.target as HTMLElement;
+
+      // Check for anchor links first
+      const anchorLink = target.closest('a.md-anchor-link');
+      if (anchorLink) {
+        event.preventDefault();
+        const href = anchorLink.getAttribute('data-href');
+        if (href && href.startsWith('#')) {
+          this.handleAnchorLinkClick(href.slice(1)); // Remove the '#' prefix
+        }
+        return;
+      }
+
+      // Check for relative path links
+      const relativeLink = target.closest('a.md-relative-link');
+      if (relativeLink) {
+        event.preventDefault();
+        const href = relativeLink.getAttribute('data-href');
+        if (href) {
+          void this.handleRelativeLinkClick(href);
+        }
+        return;
+      }
+    };
+
+    // Store and attach handler
+    (this.markdownPane as any)._linkClickHandler = handler;
+    this.markdownPane.addEventListener('click', handler);
+  }
+
+  private handleAnchorLinkClick(targetId: string) {
+    // Find the target element by ID
+    const targetElement = this.markdownPane.querySelector(`#${CSS.escape(targetId)}`);
+    if (targetElement) {
+      // Scroll to the target element smoothly
+      targetElement.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start'
+      });
+    } else {
+      console.warn(`Anchor target not found: #${targetId}`);
     }
   }
 
+  private async handleRelativeLinkClick(relativePath: string) {
+    if (!this.currentEntry) {
+      this.notifier.show("无法打开链接：当前没有打开的文件");
+      return;
+    }
+
+    try {
+      // Resolve relative path to absolute path
+      const absolutePath = resolveRelativePath(this.currentEntry.path, relativePath);
+
+      // Check if file exists by calling backend
+      const entry = await invoke<FsEntry>("path_info", { path: absolutePath });
+
+      if (entry.kind === "file") {
+        // Handle file links
+        if (!this.onLinkClick) {
+          this.notifier.show("链接点击功能未配置");
+          return;
+        }
+        this.onLinkClick(entry);
+      } else if (entry.kind === "directory") {
+        // Handle folder links
+        if (!this.onFolderLinkClick) {
+          this.notifier.show("文件夹链接功能未配置");
+          return;
+        }
+        this.onFolderLinkClick(entry);
+      }
+    } catch (error) {
+      console.error("Failed to open linked file:", error);
+      this.notifier.show(`无法打开链接: ${relativePath}`);
+    }
+  }
+
+  
   private resetMermaidPreviewState() {
     this.mermaidRenderToken += 1;
     this.lastMermaidSvg = null;
@@ -692,7 +775,7 @@ export class FileViewer {
   }
   private async renderMermaidPreview(
     content: string,
-    initialState?: SvgViewportState,
+    _initialState?: SvgViewportState,
     options: { force?: boolean } = {},
   ) {
     if (!this.currentEntry || this.currentState?.mode !== "mermaid") {
@@ -705,40 +788,38 @@ export class FileViewer {
     }
 
     const token = ++this.mermaidRenderToken;
-    const workspaceRoot = this.getWorkspaceRoot();
     const modeLabel = this.markdownMode === "edit" ? "编辑模式" : "预览模式";
     this.statusBar.setInfo(`Mermaid • ${modeLabel} • 正在生成…`);
 
     try {
-      const result = await invoke<MermaidPreviewResponse>("render_mermaid_svg", {
-        path: this.currentEntry.path,
-        workspaceRoot,
-      });
-      if (token !== this.mermaidRenderToken) {
-        return;
-      }
-      this.lastMermaidSvg = result.svg;
-      this.lastMermaidFromCache = result.fromCache;
-      this.mermaidPreviewStale = false;
+      // 将 .mmd 内容包装在 Markdown 中，使用现有的浏览器端渲染
+      const markdownContent = `\`\`\`mermaid\n${content}\n\`\`\``;
 
       if (this.markdownMode === "preview") {
-        const { sizeKb, dimensionInfo } = this.loadSvgIntoViewport(
-          result.svg,
-          initialState ?? this.currentState?.svgState,
-        );
-        if (this.currentState) {
-          this.currentState.svgState = this.svgViewport.getState();
-        }
-        let info = `Mermaid • 预览模式 • ${dimensionInfo} • ${sizeKb} KB`;
-        if (result.fromCache) {
-          info += " • 缓存";
-        }
+        // 确保预览面板可见
+        this.emptyPane.classList.add("hidden");
+        this.svgPane.classList.add("hidden");
+        this.markdownPane.classList.remove("hidden");
+
+        // 使用 renderMarkdown 渲染为 HTML
+        const html = renderMarkdown(markdownContent);
+        this.markdownPane.innerHTML = html;
+
+        // 应用语法高亮到代码块
+        applySyntaxHighlighting(this.markdownPane);
+
+        // 使用现有的 MermaidRenderer 处理 mermaid 代码块
+        this.mermaidRenderer.setCurrentFilePath(this.currentEntry.path);
+        void this.mermaidRenderer.render(this.markdownPane);
+
+        this.lastMermaidSvg = null; // 不再使用 SVG
+        this.lastMermaidFromCache = false;
+        this.mermaidPreviewStale = false;
+
+        let info = "Mermaid • 预览模式 • 浏览器渲染";
         this.statusBar.setInfo(info);
       } else {
         let info = "Mermaid • 编辑模式 • 已更新";
-        if (result.fromCache) {
-          info += " • 缓存";
-        }
         this.statusBar.setInfo(info);
         this.prepareMermaidEditor(false);
       }
@@ -1008,8 +1089,31 @@ function renderMarkdown(markdown: string) {
     result = result.replace(/\*\*([^*]+)\*\*/g, (_, text) => `<strong>${text}</strong>`);
     result = result.replace(/\*([^*]+)\*/g, (_, text) => `<em>${text}</em>`);
     result = result.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => `<img alt="${escapeAttribute(alt)}" src="${escapeAttribute(src)}" />`);
-    result = result.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => `<a href="${escapeAttribute(href)}" target="_blank" rel="noopener">${text}</a>`);
+    result = result.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
+      // Check if it's an anchor link
+      if (href.startsWith("#")) {
+        return `<a href="${escapeAttribute(href)}" class="md-anchor-link" data-href="${escapeAttribute(href)}">${text}</a>`;
+      }
+
+      const isRelative = isRelativeLink(href);
+      if (isRelative) {
+        // Relative path link - mark it for special handling
+        return `<a href="${escapeAttribute(href)}" class="md-relative-link" data-href="${escapeAttribute(href)}">${text}</a>`;
+      } else {
+        // External link - keep original behavior
+        return `<a href="${escapeAttribute(href)}" target="_blank" rel="noopener">${text}</a>`;
+      }
+    });
     return result;
+  };
+
+  // Generate heading ID from text - matches GitHub's heading ID generation
+  const generateHeadingId = (text: string) => {
+    return text
+      .toLowerCase()
+      .trim()
+      .replace(/\s+/g, '-')           // Replace spaces with hyphens
+      .replace(/[^\u4e00-\u9fa5a-z0-9\-_]/g, ''); // Keep only Chinese, letters, numbers, hyphens, underscores
   };
 
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
@@ -1197,7 +1301,9 @@ function renderMarkdown(markdown: string) {
       closeParagraph();
       closeList();
       const level = Math.min(headingMatch[1].length, 6);
-      html += `<h${level}>${parseInline(headingMatch[2].trim())}</h${level}>`;
+      const headingText = headingMatch[2].trim();
+      const headingId = generateHeadingId(headingText);
+      html += `<h${level} id="${headingId}">${parseInline(headingText)}</h${level}>`;
       continue;
     }
 
