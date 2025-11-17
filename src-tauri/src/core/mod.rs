@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod explorer;
 pub mod fs;
 pub mod history;
 pub mod logging;
@@ -6,6 +7,7 @@ pub mod mermaid;
 
 // Re-export submodules individually to avoid naming conflicts
 pub use ai::{load_ai_config, send_ai_fix_request_sync, start_ai_service_sync, stop_ai_service_sync, AIProjectManager};
+pub use explorer::storage::{load_explorer_state_sync, save_explorer_state_sync};
 pub use fs::{
     copy_dir_recursive, copy_path_sync, create_directory_sync, create_file_sync, delete_path_sync,
     inspect_path, move_path_sync, read_directory_sync, read_file_sync, rename_path_sync,

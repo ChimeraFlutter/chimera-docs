@@ -21,6 +21,13 @@ export function setupBindings(
     });
   }
 
+  if (dom.refreshSidebarBtn) {
+    dom.refreshSidebarBtn.addEventListener("click", async () => {
+      await services.explorer.refreshWorkspace();
+      notifier.show("文件树已刷新");
+    });
+  }
+
   if (dom.refreshButton) {
     dom.refreshButton.disabled = true;
     dom.refreshButton.addEventListener("click", async () => {
@@ -38,6 +45,22 @@ export function setupBindings(
       const state = await services.fileViewer.reload();
       if (state) {
         services.tabManager.update(active.entry.path, state);
+      }
+    });
+  }
+
+  if (dom.revealFileBtn) {
+    dom.revealFileBtn.disabled = true;
+    dom.revealFileBtn.addEventListener("click", async () => {
+      if (dom.revealFileBtn?.disabled) return;
+      const active = services.tabManager.getActive();
+      if (!active) return;
+
+      const success = await services.explorer.revealInExplorer(active.entry.path);
+      if (success) {
+        notifier.show(`已定位到：${active.entry.name}`);
+      } else {
+        notifier.show(`无法在资源管理器中定位：${active.entry.name}`);
       }
     });
   }
@@ -69,6 +92,9 @@ export function setupBindings(
   workspace.registerOnWorkspaceOpened(() => {
     if (dom.refreshButton) {
       dom.refreshButton.disabled = true;
+    }
+    if (dom.revealFileBtn) {
+      dom.revealFileBtn.disabled = true;
     }
   });
 }

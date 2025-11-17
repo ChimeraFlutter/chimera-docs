@@ -112,6 +112,53 @@ export class TabManager {
     this.scheduleLayout();
   }
 
+  async closeOtherTabs(id: TabId) {
+    const order = this.state.getOrder();
+    const tabsToClose = order.filter((tabId) => tabId !== id);
+
+    for (const tabId of tabsToClose) {
+      await this.close(tabId);
+    }
+  }
+
+  async closeAllTabs() {
+    const order = this.state.getOrder();
+
+    for (const tabId of order) {
+      await this.close(tabId);
+    }
+  }
+
+  async closeTabsToRight(id: TabId) {
+    const order = this.state.getOrder();
+    const targetIndex = order.indexOf(id);
+
+    if (targetIndex === -1 || targetIndex === order.length - 1) {
+      return;
+    }
+
+    const tabsToClose = order.slice(targetIndex + 1);
+
+    for (const tabId of tabsToClose) {
+      await this.close(tabId);
+    }
+  }
+
+  async closeTabsToLeft(id: TabId) {
+    const order = this.state.getOrder();
+    const targetIndex = order.indexOf(id);
+
+    if (targetIndex === -1 || targetIndex === 0) {
+      return;
+    }
+
+    const tabsToClose = order.slice(0, targetIndex);
+
+    for (const tabId of tabsToClose) {
+      await this.close(tabId);
+    }
+  }
+
   get(id: TabId) {
     return this.state.getRecord(id);
   }

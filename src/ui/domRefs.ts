@@ -9,7 +9,9 @@ export interface DomRefs {
   sidebarSearchPane: HTMLElement;
   sidebarSash: HTMLElement;
   openFolderBtn: HTMLButtonElement | null;
+  refreshSidebarBtn: HTMLButtonElement | null;
   refreshButton: HTMLButtonElement | null;
+  revealFileBtn: HTMLButtonElement | null;
   currentFileLabel: HTMLElement | null;
   explorerTree: HTMLElement;
   markdownPane: HTMLElement;
@@ -48,7 +50,9 @@ export function resolveDomRefs(doc = document): DomRefs {
     sidebarSearchPane: doc.getElementById("sidebar-search-pane"),
     sidebarSash: doc.getElementById("sidebar-sash"),
     openFolderBtn: doc.getElementById("open-folder-btn") as HTMLButtonElement | null,
+    refreshSidebarBtn: doc.getElementById("refresh-sidebar-btn") as HTMLButtonElement | null,
     refreshButton: doc.getElementById("refresh-file-btn") as HTMLButtonElement | null,
+    revealFileBtn: doc.getElementById("reveal-file-btn") as HTMLButtonElement | null,
     currentFileLabel: doc.getElementById("current-file-label"),
     explorerTree: doc.getElementById("explorer-tree"),
     markdownPane: doc.getElementById("markdown-viewer"),
@@ -79,7 +83,7 @@ export function resolveDomRefs(doc = document): DomRefs {
 
   const missing = Object.entries(refs)
     .filter(([key, value]) => {
-      if (key === "openFolderBtn" || key === "refreshButton" || key === "currentFileLabel") {
+      if (key === "openFolderBtn" || key === "refreshButton" || key === "refreshSidebarBtn" || key === "revealFileBtn" || key === "currentFileLabel") {
         return false;
       }
       if (key === "markdownEditor" || key === "saveFileButton" || key === "editorActions" || key === "startupOpenButton") {

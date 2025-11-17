@@ -40,7 +40,7 @@ const { startupScreen } = setupStartupScreen(
   folderPicker.selectAndOpenFolder,
 );
 setupBindings(dom, services, workspace, notifications.notifier, startupScreen);
-setupKeyboardShortcuts(services);
+setupKeyboardShortcuts(services, notifications.notifier);
 setupDragAndDrop(dom, workspace, notifications.notify);
 setupGlobalGuards(services);
 

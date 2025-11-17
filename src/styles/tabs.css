@@ -278,3 +278,9 @@
   text-overflow: ellipsis;
   max-width: 280px;
 }
+
+.tab-context-divider {
+  height: 1px;
+  background: rgba(69, 84, 120, 0.4);
+  margin: 0.4rem 0.35rem;
+}

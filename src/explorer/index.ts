@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { FsEntry } from "../core/types";
+import type { FsEntry, ExplorerState } from "../core/types";
 import { extractName, getParentDirectory, normalizePathForComparison } from "../core/utils/path";
 import { resolveFileIcon } from "../core/utils/fileType";
 import { ExplorerContextMenu, type ExplorerAction, type ExplorerMenuAvailability } from "../ui/context/explorerContextMenu";
 import { ExplorerClipboard, type ClipboardState } from "./clipboard";
-import type { TabManager } from "../ui/tabManager";
+import type { TabManager } from "../ui/tabs/TabManager";
 import type { FileViewer } from "../ui/fileViewer";
 import { showInputDialog, showConfirmDialog } from "../ui/inputDialog";
+import type { ExplorerStateStore } from "../core/services/explorerStateStore";
+import { debounce } from "../core/utils/debounce";
 
 export type ExplorerSelectHandler = (entry: FsEntry) => void;
 
@@ -23,6 +25,7 @@ export class Explorer {
   private menu: ExplorerContextMenu;
   private relativePathResolver: (path: string) => string | null = () => null;
   private workspaceRoot: string | null = null;
+  private saveStateDebounced: () => void;
 
   constructor(
     private container: HTMLElement,
@@ -33,6 +36,7 @@ export class Explorer {
       tabManager: TabManager;
       fileViewer: FileViewer;
     },
+    private stateStore: ExplorerStateStore,
   ) {
     this.onSelect = onSelect;
     this.menu = new ExplorerContextMenu({
@@ -42,6 +46,16 @@ export class Explorer {
       onAction: (action, entry) => {
         void this.handleAction(action, entry);
       },
+    });
+
+    // 创建防抖保存函数
+    this.saveStateDebounced = debounce(() => {
+      void this.saveState();
+    }, 500);
+
+    // 监听滚动事件
+    this.container.addEventListener("scroll", () => {
+      this.saveStateDebounced();
     });
   }
 
@@ -69,6 +83,21 @@ export class Explorer {
     wrapper.classList.remove("hidden");
     this.container.append(node, wrapper);
     await this.populateDirectory(rootEntry, wrapper, 1);
+
+    // 异步加载并恢复状态
+    void this.restoreState();
+  }
+
+  async refreshWorkspace() {
+    if (!this.workspaceRoot) {
+      return;
+    }
+
+    // 先保存当前状态到持久化存储
+    await this.saveState();
+
+    // 重新加载根目录（loadRoot 会自动调用 restoreState）
+    await this.loadRoot(this.workspaceRoot);
   }
 
   private createNodeWithWrapper(entry: FsEntry, depth: number): ExplorerNodeRefs {
@@ -176,6 +205,7 @@ export class Explorer {
     if (expanded) {
       node.dataset.expanded = "false";
       wrapper.classList.add("hidden");
+      this.saveStateDebounced(); // 触发保存
       return;
     }
 
@@ -185,6 +215,8 @@ export class Explorer {
     if (!this.loadedDirectories.has(entry.path)) {
       await this.populateDirectory(entry, wrapper, this.getDepth(node) + 1);
     }
+
+    this.saveStateDebounced(); // 触发保存
   }
 
   private getDepth(node: HTMLElement) {
@@ -198,6 +230,7 @@ export class Explorer {
     }
     node.dataset.selected = "true";
     this.selectedNode = node;
+    this.saveStateDebounced(); // 触发保存
   }
 
   private async handleAction(action: ExplorerAction, entry: FsEntry) {
@@ -560,16 +593,23 @@ export class Explorer {
     }
 
     try {
-      // Get entry info to verify it exists and is a directory
+      // Get entry info to verify it exists
       const entry = await invoke<FsEntry>("path_info", { path });
-      if (entry.kind !== "directory") {
-        console.error("Path is not a directory:", path);
-        return false;
+
+      // If it's a file, get the parent directory to reveal
+      let targetPath = path;
+      if (entry.kind === "file") {
+        const parent = getParentDirectory(path);
+        if (!parent) {
+          console.error("Cannot get parent directory for file:", path);
+          return false;
+        }
+        targetPath = parent;
       }
 
       // Build path hierarchy from root to target
       const pathSegments: string[] = [];
-      let currentPath = path;
+      let currentPath = targetPath;
 
       while (currentPath && normalizePathForComparison(currentPath) !== normalizedRoot) {
         pathSegments.unshift(currentPath);
@@ -598,6 +638,7 @@ export class Explorer {
       }
 
       // Find the target node again (it should be visible now)
+      // If original path was a file, find the file node; otherwise find the directory node
       const targetNode = this.findNodeByPath(path);
       if (!targetNode) {
         console.error("Target node not found after expansion:", path);
@@ -624,5 +665,90 @@ export class Explorer {
       console.error("Failed to reveal in explorer:", error);
       return false;
     }
+  }
+
+  /**
+   * 捕获当前资源管理器状态
+   */
+  private captureState(): ExplorerState | null {
+    if (!this.workspaceRoot) {
+      return null;
+    }
+
+    // 收集展开的目录路径
+    const expandedPaths: string[] = [];
+    const nodes = this.container.querySelectorAll<HTMLElement>('.tree-node[data-kind="directory"][data-expanded="true"]');
+    for (const node of nodes) {
+      if (node.dataset.path && node.dataset.path !== this.workspaceRoot) {
+        expandedPaths.push(node.dataset.path);
+      }
+    }
+
+    // 获取选中的路径
+    const selectedPath = this.selectedNode?.dataset.path || null;
+
+    // 获取滚动位置
+    const scrollTop = this.container.scrollTop;
+    const scrollLeft = this.container.scrollLeft;
+
+    return {
+      workspaceRoot: this.workspaceRoot,
+      expandedPaths,
+      selectedPath,
+      scrollTop,
+      scrollLeft,
+      lastSavedAt: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * 保存当前状态
+   */
+  private async saveState() {
+    const state = this.captureState();
+    if (!state) {
+      return;
+    }
+
+    await this.stateStore.save(state);
+  }
+
+  /**
+   * 恢复保存的状态
+   */
+  private async restoreState() {
+    if (!this.workspaceRoot) {
+      return;
+    }
+
+    const state = await this.stateStore.load(this.workspaceRoot);
+    if (!state) {
+      return;
+    }
+
+    // 恢复展开状态
+    for (const path of state.expandedPaths) {
+      const node = this.findNodeByPath(path);
+      if (node && node.dataset.kind === "directory") {
+        const entry: FsEntry = {
+          name: extractName(path),
+          path,
+          kind: "directory",
+        };
+        await this.toggleDirectory(node, entry);
+      }
+    }
+
+    // 恢复选中状态
+    if (state.selectedPath) {
+      const node = this.findNodeByPath(state.selectedPath);
+      if (node) {
+        this.selectNode(node);
+      }
+    }
+
+    // 恢复滚动位置
+    this.container.scrollTop = state.scrollTop;
+    this.container.scrollLeft = state.scrollLeft;
   }
 }

@@ -42,6 +42,9 @@ pub fn run() {
             // History commands
             load_history,
             save_history,
+            // Explorer state commands
+            load_explorer_state,
+            save_explorer_state,
             // Mermaid commands
             render_mermaid_svg,
             render_mermaid_from_content,

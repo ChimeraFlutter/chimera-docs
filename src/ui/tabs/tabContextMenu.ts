@@ -2,6 +2,7 @@ import type { FsEntry } from "../../core/types";
 import { initCopyPathHandlers, updateCopyPathItems } from "../context/copyPathMenu";
 import type { CopyPathItems } from "../context/copyPathMenu";
 import type { TabRecord } from "./types";
+import type { TabManager } from "./TabManager";
 
 export class TabContextMenu {
   private element: HTMLDivElement;
@@ -13,6 +14,7 @@ export class TabContextMenu {
     private notify: (message: string) => void,
     private copyToClipboard: (value: string) => Promise<void>,
     private getRelativePath: (path: string) => string | null,
+    private tabManager: TabManager,
   ) {
     this.element = document.createElement("div");
     this.element.className = "tab-context-menu";
@@ -20,6 +22,22 @@ export class TabContextMenu {
     this.element.dataset.visible = "false";
     this.element.hidden = true;
     this.element.innerHTML = `
+      <div class="tab-context-group">
+        <div class="tab-context-title">标签操作</div>
+        <button type="button" class="tab-context-item" data-action="close-others">
+          <span class="tab-context-primary">关闭其他标签</span>
+        </button>
+        <button type="button" class="tab-context-item" data-action="close-to-right">
+          <span class="tab-context-primary">关闭右侧标签</span>
+        </button>
+        <button type="button" class="tab-context-item" data-action="close-to-left">
+          <span class="tab-context-primary">关闭左侧标签</span>
+        </button>
+        <button type="button" class="tab-context-item" data-action="close-all">
+          <span class="tab-context-primary">关闭所有标签</span>
+        </button>
+      </div>
+      <div class="tab-context-divider"></div>
       <div class="tab-context-group">
         <div class="tab-context-title">复制</div>
         <button type="button" class="tab-context-item" data-action="absolute">
@@ -90,6 +108,39 @@ export class TabContextMenu {
   }
 
   private bindEvents() {
+    // Tab action handlers
+    const closeOthersBtn = this.element.querySelector<HTMLButtonElement>('[data-action="close-others"]');
+    const closeToRightBtn = this.element.querySelector<HTMLButtonElement>('[data-action="close-to-right"]');
+    const closeToLeftBtn = this.element.querySelector<HTMLButtonElement>('[data-action="close-to-left"]');
+    const closeAllBtn = this.element.querySelector<HTMLButtonElement>('[data-action="close-all"]');
+
+    closeOthersBtn?.addEventListener("click", () => {
+      if (this.currentTab) {
+        void this.tabManager.closeOtherTabs(this.currentTab.id);
+        this.hide();
+      }
+    });
+
+    closeToRightBtn?.addEventListener("click", () => {
+      if (this.currentTab) {
+        void this.tabManager.closeTabsToRight(this.currentTab.id);
+        this.hide();
+      }
+    });
+
+    closeToLeftBtn?.addEventListener("click", () => {
+      if (this.currentTab) {
+        void this.tabManager.closeTabsToLeft(this.currentTab.id);
+        this.hide();
+      }
+    });
+
+    closeAllBtn?.addEventListener("click", () => {
+      void this.tabManager.closeAllTabs();
+      this.hide();
+    });
+
+    // General menu event handlers
     this.element.addEventListener("pointerdown", (event) => {
       event.stopPropagation();
     });
