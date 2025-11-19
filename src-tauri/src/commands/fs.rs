@@ -2,7 +2,7 @@ use crate::core::fs::{
     copy_path_sync, create_directory_sync, create_file_sync, delete_path_sync, inspect_path,
     move_path_sync, read_directory_sync, read_file_sync, rename_path_sync, write_file_sync,
 };
-use crate::models::FsEntry;
+use crate::models::{FsEntry, EntryKind};
 use futures::channel::oneshot;
 use std::path::PathBuf;
 use tauri::Window;
@@ -102,4 +102,82 @@ pub async fn path_info(path: String) -> Result<FsEntry, String> {
     tauri::async_runtime::spawn_blocking(move || inspect_path(PathBuf::from(path)))
         .await
         .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn scan_workspace(root: String) -> Result<Vec<FsEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || scan_workspace_sync(PathBuf::from(root)))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+/// 递归扫描工作区中的所有文件和文件夹
+fn scan_workspace_sync(root: PathBuf) -> Result<Vec<FsEntry>, String> {
+    let mut entries = Vec::new();
+    let mut dirs_to_scan = vec![root.clone()];
+
+    // 需要忽略的目录
+    let ignore_dirs = [
+        ".git",
+        ".xdoc",
+        "node_modules",
+        ".vscode",
+        ".idea",
+        "target",
+        "dist",
+        "build",
+        ".DS_Store",
+    ];
+
+    while let Some(current_dir) = dirs_to_scan.pop() {
+        // 限制扫描数量，避免性能问题
+        if entries.len() > 10000 {
+            break;
+        }
+
+        match std::fs::read_dir(&current_dir) {
+            Ok(read_dir) => {
+                for entry_result in read_dir {
+                    if let Ok(entry) = entry_result {
+                        let path = entry.path();
+                        let name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("")
+                            .to_string();
+
+                        // 跳过隐藏文件和忽略的目录
+                        if name.starts_with('.') || ignore_dirs.contains(&name.as_str()) {
+                            continue;
+                        }
+
+                        if let Ok(metadata) = entry.metadata() {
+                            let kind = if metadata.is_dir() {
+                                EntryKind::Directory
+                            } else {
+                                EntryKind::File
+                            };
+
+                            entries.push(FsEntry {
+                                name,
+                                path: path.to_string_lossy().to_string(),
+                                kind,
+                            });
+
+                            // 如果是目录，加入扫描队列
+                            if metadata.is_dir() {
+                                dirs_to_scan.push(path);
+                            }
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                // 忽略无法读取的目录
+                continue;
+            }
+        }
+    }
+
+    Ok(entries)
 }

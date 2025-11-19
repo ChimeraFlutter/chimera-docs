@@ -2,11 +2,28 @@ import type { Services } from "./setupServices";
 import { toggleLogViewer } from "../ui/logViewer";
 import type { Notification } from "../ui/notification";
 import { findDialog } from "../ui/findDialog";
+import { quickOpenDialog } from "../ui/quickOpenDialog";
 
 export function setupKeyboardShortcuts(services: Services, notifier: Notification) {
+  // 双击 Shift 检测
+  let lastShiftTime = 0;
+  const doubleShiftDelay = 300; // 300ms 内双击 Shift
+
   document.addEventListener("keydown", async (event) => {
     if (event.defaultPrevented) {
       return;
+    }
+
+    // 检测双击 Shift
+    if (event.key === "Shift") {
+      const now = Date.now();
+      if (now - lastShiftTime < doubleShiftDelay) {
+        event.preventDefault();
+        await quickOpenDialog.show();
+        lastShiftTime = 0; // 重置
+        return;
+      }
+      lastShiftTime = now;
     }
 
     // F5: 刷新文件树

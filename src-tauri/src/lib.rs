@@ -39,6 +39,7 @@ pub fn run() {
             move_path,
             pick_folder,
             path_info,
+            scan_workspace,
             // History commands
             load_history,
             save_history,

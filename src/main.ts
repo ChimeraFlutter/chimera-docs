@@ -14,6 +14,7 @@ import { setupGlobalGuards } from "./setup/setupGlobalGuards";
 import { setupSidebarControls } from "./setup/setupSidebarControls";
 import { setupSidebarResize } from "./setup/setupSidebarResize";
 import { log } from "./core/services/logger";
+import { quickOpenDialog } from "./ui/quickOpenDialog";
 
 const dom = setupDom();
 const notifications = setupNotifications();
@@ -29,6 +30,21 @@ services.fileViewer.setFolderLinkClickHandler(async (entry) => {
   }
 });
 const folderPicker = setupFolderPicker(workspace, notifications.notify);
+
+// 设置快速打开对话框
+quickOpenDialog.setOnSelect((entry) => {
+  if (entry.kind === "file") {
+    workspace.openFileEntry(entry);
+  } else {
+    // 如果是文件夹，在资源管理器中展开
+    void services.explorer.revealInExplorer(entry.path);
+  }
+});
+
+// 监听工作区变化，更新快速打开对话框的工作区根目录
+workspace.registerOnWorkspaceOpened(() => {
+  quickOpenDialog.setWorkspaceRoot(workspace.getWorkspaceRootPath());
+});
 
 const sidebarController = setupSidebarControls(dom);
 setupSidebarResize(dom, sidebarController);
