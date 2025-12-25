@@ -1,6 +1,7 @@
 use crate::core::fs::{
-    copy_path_sync, create_directory_sync, create_file_sync, delete_path_sync, inspect_path,
-    move_path_sync, read_directory_sync, read_file_sync, rename_path_sync, write_file_sync,
+    cleanup_just_opened_temp_log_file_sync, copy_path_sync, create_directory_sync, create_file_sync,
+    create_temp_log_from_line_sync, delete_path_sync, inspect_path, move_path_sync,
+    read_directory_sync, read_file_sync, rename_path_sync, write_file_sync,
 };
 use crate::models::{FsEntry, EntryKind};
 use futures::channel::oneshot;
@@ -180,4 +181,44 @@ fn scan_workspace_sync(root: PathBuf) -> Result<Vec<FsEntry>, String> {
     }
 
     Ok(entries)
+}
+
+/// 从指定行开始创建临时日志文件
+///
+/// 用于日志查看器的右键菜单功能："在新标签页中打开（从此行开始）"
+/// 此命令会读取原始日志文件，从指定行开始截取到文件末尾，
+/// 并在 .xdoc/temp/ 目录下创建一个临时文件。
+#[tauri::command]
+pub async fn create_temp_log_from_line(
+    source_path: String,
+    from_line: usize,
+    temp_dir: String,
+) -> Result<String, String> {
+    println!("[COMMAND] create_temp_log_from_line called with:");
+    println!("  source_path: {}", source_path);
+    println!("  from_line: {}", from_line);
+    println!("  temp_dir: {}", temp_dir);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        create_temp_log_from_line_sync(
+            PathBuf::from(source_path),
+            from_line,
+            PathBuf::from(temp_dir),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+/// 清理刚刚打开的临时日志文件
+///
+/// 特别说明：
+/// 此命令专门用于清理刚刚通过 create_temp_log_from_line 命令创建的临时文件。
+/// 当用户关闭包含临时日志内容的标签页时，自动调用此命令清理该标签页对应的临时文件，
+/// 避免磁盘空间被大量临时文件占用。
+#[tauri::command]
+pub async fn cleanup_temp_log_file(temp_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || cleanup_just_opened_temp_log_file_sync(PathBuf::from(temp_path)))
+        .await
+        .map_err(|err| err.to_string())?
 }

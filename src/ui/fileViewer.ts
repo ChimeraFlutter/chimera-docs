@@ -11,6 +11,7 @@ import { StatusBar } from "./statusBar";
 import type { Notification } from "./notification";
 import { isMarkdown, isMermaid, isSvg, isTextFile } from "../core/utils/fileType";
 import { isRelativeLink, resolveRelativePath } from "../core/utils/path";
+import { FileViewerContextMenu, type FileViewerContextMenuDeps } from "./fileViewerContextMenu";
 import Prism from "prismjs";
 import "prismjs/themes/prism-okaidia.css";
 import "prismjs/plugins/toolbar/prism-toolbar.css";
@@ -62,6 +63,7 @@ export class FileViewer {
   private lastMermaidSvg: string | null = null;
   private lastMermaidFromCache = false;
   private mermaidPreviewStale = false;
+  private contextMenu: FileViewerContextMenu | null = null;
 
   constructor(
     private markdownPane: HTMLElement,
@@ -98,6 +100,16 @@ export class FileViewer {
       void this.save();
     });
 
+    // 为 textarea 添加右键菜单事件监听（用于编辑模式）
+    this.deps.editor.addEventListener("contextmenu", (event) => {
+      this.handleTextareaContextMenu(event);
+    });
+
+    // 为 markdownPane 添加右键菜单事件监听（用于预览/只读模式）
+    this.markdownPane.addEventListener("contextmenu", (event) => {
+      this.handleMarkdownPaneContextMenu(event);
+    });
+
     this.applyMarkdownLayout();
     this.updateModeButtons();
     this.setViewerToolsVisible(false);
@@ -112,6 +124,219 @@ export class FileViewer {
 
   setFolderLinkClickHandler(handler: (entry: FsEntry) => void) {
     this.onFolderLinkClick = handler;
+  }
+
+  /**
+   * 设置右键菜单依赖项
+   */
+  setContextMenuDependencies(deps: FileViewerContextMenuDeps) {
+    if (!this.contextMenu) {
+      this.contextMenu = new FileViewerContextMenu(deps);
+    }
+  }
+
+  /**
+   * 处理 markdownPane 的右键菜单事件（用于预览/只读模式）
+   */
+  private handleMarkdownPaneContextMenu(event: MouseEvent) {
+    console.log('[FileViewer] MarkdownPane context menu triggered');
+    console.log('[FileViewer] currentEntry:', this.currentEntry);
+    console.log('[FileViewer] currentState:', this.currentState);
+    console.log('[FileViewer] contextMenu:', this.contextMenu);
+
+    // 只在查看文本文件时显示菜单
+    if (!this.currentEntry || !this.currentState) {
+      console.log('[FileViewer] No current entry or state, returning');
+      return;
+    }
+
+    // 只对文本文件启用右键菜单
+    if (!isTextFile(this.currentEntry.name)) {
+      console.log('[FileViewer] Not a text file:', this.currentEntry.name);
+      return;
+    }
+
+    // 必须是 text 模式
+    if (this.currentState.mode !== 'text') {
+      console.log('[FileViewer] Not in text mode:', this.currentState.mode);
+      return;
+    }
+
+    console.log('[FileViewer] Text file detected, preventing default menu');
+
+    // 阻止默认右键菜单
+    event.preventDefault();
+    event.stopPropagation();
+
+    // 从点击位置计算行号
+    const lineNumber = this.getLineNumberFromClick(event);
+    console.log('[FileViewer] Line number from click:', lineNumber);
+
+    // 打开右键菜单
+    if (this.contextMenu) {
+      console.log('[FileViewer] Opening context menu');
+      this.contextMenu.open(lineNumber, event);
+    } else {
+      console.warn('[FileViewer] Context menu not initialized yet');
+    }
+  }
+
+  /**
+   * 处理 textarea 的右键菜单事件（用于编辑模式）
+   */
+  private handleTextareaContextMenu(event: MouseEvent) {
+    console.log('[FileViewer] Textarea context menu triggered');
+    console.log('[FileViewer] currentEntry:', this.currentEntry);
+    console.log('[FileViewer] currentState:', this.currentState);
+    console.log('[FileViewer] contextMenu:', this.contextMenu);
+
+    // 只在查看文本文件（非 markdown、svg 等）时显示菜单
+    if (!this.currentEntry || !this.currentState) {
+      console.log('[FileViewer] No current entry or state, returning');
+      return;
+    }
+
+    // 只对文本文件启用右键菜单
+    if (!isTextFile(this.currentEntry.name)) {
+      console.log('[FileViewer] Not a text file:', this.currentEntry.name);
+      return;
+    }
+
+    console.log('[FileViewer] Text file detected, preventing default menu');
+
+    // 阻止默认右键菜单
+    event.preventDefault();
+    event.stopPropagation();
+
+    // 获取光标所在行号
+    const lineNumber = this.getLineNumberFromCursor();
+    console.log('[FileViewer] Line number:', lineNumber);
+
+    // 打开右键菜单
+    if (this.contextMenu) {
+      console.log('[FileViewer] Opening context menu');
+      this.contextMenu.open(lineNumber, event);
+    } else {
+      console.warn('[FileViewer] Context menu not initialized yet');
+    }
+  }
+
+  /**
+   * 从点击位置计算行号（用于预览模式）
+   *
+   * 方法：
+   * 1. 首先尝试从用户选中的文本计算行号（最准确）
+   * 2. 如果没有选中文本，使用点击位置的文本内容匹配
+   */
+  private getLineNumberFromClick(event: MouseEvent): number {
+    // 方法 1: 从选中的文本计算行号（推荐用户先选中一行）
+    const selection = window.getSelection();
+    if (selection && selection.toString().trim().length > 0) {
+      const selectedText = selection.toString();
+      const lineNumber = this.findLineNumberByText(selectedText);
+      if (lineNumber >= 0) {
+        console.log('[FileViewer] Found line number from selection:', lineNumber);
+        return lineNumber;
+      }
+    }
+
+    // 方法 2: 尝试从点击的元素获取行内容
+    let target = event.target as HTMLElement;
+
+    // 向上查找最近的包含文本的元素
+    while (target && target !== this.markdownPane) {
+      const textContent = target.textContent?.trim();
+      if (textContent && textContent.length > 0) {
+        const lineNumber = this.findLineNumberByText(textContent);
+        if (lineNumber >= 0) {
+          console.log('[FileViewer] Found line number from element:', lineNumber);
+          return lineNumber;
+        }
+      }
+      target = target.parentElement as HTMLElement;
+    }
+
+    // 方法 3: 使用鼠标位置粗略估算行号
+    const lineNumber = this.estimateLineNumberFromPosition(event);
+    console.log('[FileViewer] Estimated line number from position:', lineNumber);
+    return lineNumber;
+  }
+
+  /**
+   * 通过文本内容查找行号（精确匹配整行）
+   */
+  private findLineNumberByText(text: string): number {
+    if (!this.currentState?.content) {
+      return -1;
+    }
+
+    const lines = this.currentState.content.split('\n');
+    const searchText = text.trim();
+
+    // 首先尝试精确匹配整行
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trim() === searchText) {
+        return i;
+      }
+    }
+
+    // 如果没有精确匹配，尝试查找包含该文本的行
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].includes(searchText)) {
+        return i;
+      }
+    }
+
+    // 如果选中的是多行，尝试匹配第一行
+    const firstLine = searchText.split('\n')[0].trim();
+    if (firstLine) {
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].trim() === firstLine || lines[i].includes(firstLine)) {
+          return i;
+        }
+      }
+    }
+
+    return -1;
+  }
+
+  /**
+   * 根据鼠标位置估算行号（不精确，用作后备方案）
+   */
+  private estimateLineNumberFromPosition(event: MouseEvent): number {
+    const pre = this.markdownPane.querySelector('pre');
+    if (!pre || !this.currentState?.content) {
+      return 0;
+    }
+
+    const preRect = pre.getBoundingClientRect();
+    const clickY = event.clientY - preRect.top;
+
+    // 获取行高（假设所有行高度一致）
+    const code = pre.querySelector('code');
+    if (!code) {
+      return 0;
+    }
+
+    // 获取代码块的总高度和总行数
+    const totalLines = this.currentState.content.split('\n').length;
+    const totalHeight = code.getBoundingClientRect().height;
+    const lineHeight = totalHeight / totalLines;
+
+    // 根据点击位置计算行号
+    const estimatedLine = Math.floor(clickY / lineHeight);
+    return Math.max(0, Math.min(estimatedLine, totalLines - 1));
+  }
+
+  /**
+   * 从光标位置计算行号（使用 JavaScript 实现，性能最优）
+   */
+  private getLineNumberFromCursor(): number {
+    const textarea = this.deps.editor;
+    const cursorPosition = textarea.selectionStart;
+    const textBeforeCursor = textarea.value.substring(0, cursorPosition);
+    const lineNumber = textBeforeCursor.split('\n').length - 1;
+    return lineNumber;
   }
 
   get entry() {

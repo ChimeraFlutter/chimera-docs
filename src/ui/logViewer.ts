@@ -4,6 +4,7 @@
  */
 
 import { log, LogLevel, LogEntry } from '../core/services/logger';
+import { LogContextMenu, type LogContextMenuDeps } from './logContextMenu';
 
 export class LogViewer {
   private container!: HTMLElement;
@@ -17,11 +18,27 @@ export class LogViewer {
   private exportButton!: HTMLButtonElement;
   private openFolderButton!: HTMLButtonElement;
   private closeButton!: HTMLButtonElement;
+  private contextMenu: LogContextMenu | null = null;
+  private allLogs: LogEntry[] = []; // 存储所有未过滤的日志
 
   constructor() {
     this.createLogViewer();
     this.setupEventListeners();
     this.setupLogListener();
+  }
+
+  /**
+   * 设置依赖项并初始化上下文菜单
+   */
+  public setDependencies(deps: LogContextMenuDeps) {
+    if (!this.contextMenu) {
+      this.contextMenu = new LogContextMenu(deps);
+
+      // 如果日志查看器已经可见，重新渲染以绑定事件
+      if (this.isVisible) {
+        this.refreshLogs();
+      }
+    }
   }
 
   private createLogViewer() {
@@ -296,8 +313,8 @@ export class LogViewer {
   }
 
   private refreshLogs() {
-    const logs = log.getLogs();
-    const filteredLogs = this.filterLogs(logs);
+    this.allLogs = log.getLogs(); // 保存所有日志
+    const filteredLogs = this.filterLogs(this.allLogs);
     this.renderLogs(filteredLogs);
   }
 
@@ -337,7 +354,9 @@ export class LogViewer {
     }
 
     logs.forEach(log => {
-      const logEntry = this.createLogEntry(log);
+      // 找到该日志在全部日志中的索引（对应文件中的行号）
+      const lineNumber = this.allLogs.indexOf(log);
+      const logEntry = this.createLogEntry(log, lineNumber);
       this.logContainer.appendChild(logEntry);
     });
 
@@ -345,14 +364,16 @@ export class LogViewer {
     this.logContainer.scrollTop = this.logContainer.scrollHeight;
   }
 
-  private createLogEntry(log: LogEntry): HTMLElement {
+  private createLogEntry(log: LogEntry, lineNumber: number): HTMLElement {
     const entry = document.createElement('div');
+    entry.dataset.lineNumber = lineNumber.toString(); // 添加行号属性
     entry.style.cssText = `
       padding: 8px 12px;
       border-bottom: 1px solid #333;
       font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
       font-size: 11px;
       line-height: 1.4;
+      cursor: context-menu;
     `;
 
     const timestamp = document.createElement('span');
@@ -408,6 +429,16 @@ export class LogViewer {
       dataContainer.textContent = JSON.stringify(log.data, null, 2);
       entry.appendChild(dataContainer);
     }
+
+    // 添加右键菜单事件监听
+    entry.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (this.contextMenu) {
+        this.contextMenu.open(lineNumber, event as MouseEvent);
+      }
+    });
 
     return entry;
   }

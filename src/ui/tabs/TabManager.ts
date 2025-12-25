@@ -5,6 +5,7 @@ import { OverflowMenu } from "./overflowMenu";
 import { calculateOverflow } from "./overflowCalculator";
 import type { TabId, TabRecord } from "./types";
 import { showConfirmDialog } from "../inputDialog";
+import { invoke } from "@tauri-apps/api/core";
 
 const IS_DEV = import.meta.env.DEV;
 
@@ -92,6 +93,9 @@ export class TabManager {
       return;
     }
     this.dom.remove(id);
+
+    // 清理刚刚打开的临时日志文件（如果是临时文件）
+    await this.cleanupJustOpenedTempLogFile(record.entry.path);
 
     const remaining = this.state.getOrder();
     if (remaining.length === 0) {
@@ -351,6 +355,44 @@ export class TabManager {
 
     if (IS_DEV) {
       console.log("[标签溢出] 限制标签容器宽度:", clamped);
+    }
+  }
+
+  /**
+   * 清理刚刚打开的临时日志文件
+   *
+   * 特别说明：
+   * 此函数专门用于清理通过日志查看器右键菜单"在新标签页中打开（从此行开始）"
+   * 功能刚刚创建并在当前标签页中打开的临时文件。
+   *
+   * 这些临时文件的特征：
+   * - 位于 .xdoc/temp/ 目录下
+   * - 文件名包含 "log_from_line_" 前缀
+   * - 包含从用户选中行到日志文件末尾的内容
+   * - 在对应的标签页关闭时自动清理，避免磁盘空间浪费
+   *
+   * 不会清理：
+   * - 用户手动创建或打开的文件
+   * - 其他非临时日志文件
+   */
+  private async cleanupJustOpenedTempLogFile(filePath: string) {
+    try {
+      // 检查是否是刚刚通过右键菜单"在新标签页中打开（从此行开始）"创建的临时日志文件
+      const isTempLogFile = filePath.includes(".xdoc/temp/") && filePath.includes("log_from_line_");
+
+      if (!isTempLogFile) {
+        return;
+      }
+
+      // 调用 Rust 命令清理刚刚打开的临时文件
+      await invoke("cleanup_temp_log_file", { tempPath: filePath });
+
+      if (IS_DEV) {
+        console.log("[TabManager] 已清理刚刚打开的临时日志文件:", filePath);
+      }
+    } catch (error) {
+      // 清理失败不影响标签页关闭
+      console.error("[TabManager] 清理刚刚打开的临时日志文件失败:", error);
     }
   }
 }

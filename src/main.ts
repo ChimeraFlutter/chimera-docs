@@ -15,11 +15,19 @@ import { setupSidebarControls } from "./setup/setupSidebarControls";
 import { setupSidebarResize } from "./setup/setupSidebarResize";
 import { log } from "./core/services/logger";
 import { quickOpenDialog } from "./ui/quickOpenDialog";
+import { logViewer } from "./ui/logViewer";
 
 const dom = setupDom();
 const notifications = setupNotifications();
 const services = setupServices(dom, notifications, writeClipboardText);
 const workspace = setupWorkspaceState(dom, services, notifications.notify);
+
+// 初始化日志查看器的依赖
+logViewer.setDependencies({
+  openFileEntry: workspace.openFileEntry,
+  notify: notifications.notify,
+});
+
 services.fileViewer.setLinkClickHandler((entry) => workspace.openFileEntry(entry));
 services.fileViewer.setFolderLinkClickHandler(async (entry) => {
   const success = await services.explorer.revealInExplorer(entry.path);
@@ -29,6 +37,15 @@ services.fileViewer.setFolderLinkClickHandler(async (entry) => {
     notifications.notify(`无法在资源管理器中定位：${entry.name}`);
   }
 });
+
+// 初始化文件查看器的右键菜单依赖
+services.fileViewer.setContextMenuDependencies({
+  openFileEntry: workspace.openFileEntry,
+  notify: notifications.notify,
+  getCurrentFilePath: () => services.fileViewer.entry?.path || null,
+  getWorkspaceRoot: () => workspace.getWorkspaceRootPath(),
+});
+
 const folderPicker = setupFolderPicker(workspace, notifications.notify);
 
 // 设置快速打开对话框

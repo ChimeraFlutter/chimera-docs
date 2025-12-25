@@ -359,6 +359,10 @@ deno task tauri ios build
 * **开发模式**：使用 `deno task tauri dev` 进行桌面开发，或者使用 `deno task tauri android dev` 和 `deno task tauri ios dev` 进行移动端开发。
 * **打包应用**：使用 `deno task tauri build` 或者平台特定命令生成打包文件。
 
+deno task tauri build -- --target aarch64-apple-darwin
+
+deno task tauri build -- --target x86_64-apple-darwin
+
 如果一切顺利，你应该能够看到 Tauri 应用在模拟器或者设备上运行！有任何问题，随时告诉我！
 
 使用 Deno 官方命令安装插件

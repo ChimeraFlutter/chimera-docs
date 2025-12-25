@@ -40,6 +40,8 @@ pub fn run() {
             pick_folder,
             path_info,
             scan_workspace,
+            create_temp_log_from_line,
+            cleanup_temp_log_file,
             // History commands
             load_history,
             save_history,
@@ -71,7 +73,9 @@ pub fn run() {
             get_temp_file_path,
             write_temp_file,
             read_temp_file,
-            cleanup_temp_file
+            cleanup_temp_file,
+            // Search commands
+            search_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

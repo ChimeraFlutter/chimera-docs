@@ -3,10 +3,18 @@
  * 在编辑器右上角显示浮动查找框，支持文本搜索、高亮和跳转
  */
 
+import { invoke } from "@tauri-apps/api/core";
+
 interface FindState {
   matches: number[];
   currentIndex: number;
   caseSensitive: boolean;
+  searchText: string;
+}
+
+// 预览模式下缓存的高亮元素引用
+interface HighlightCache {
+  marks: HTMLElement[];
   searchText: string;
 }
 
@@ -20,6 +28,8 @@ class FindDialog {
     caseSensitive: false,
     searchText: "",
   };
+  private debounceTimer: number | null = null;
+  private highlightCache: HighlightCache | null = null;
 
   /**
    * 显示查找对话框
@@ -288,7 +298,20 @@ class FindDialog {
       return;
     }
 
-    this.performSearch();
+    // 添加防抖，避免频繁搜索
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+    }
+    this.debounceTimer = window.setTimeout(() => {
+      this.performSearchDebounced();
+    }, 150);
+  }
+
+  /**
+   * 防抖后执行搜索
+   */
+  private async performSearchDebounced() {
+    await this.performSearch();
     console.log("[FindDialog] 搜索完成，找到匹配", this.state.matches.length);
 
     if (this.state.matches.length > 0) {
@@ -305,22 +328,22 @@ class FindDialog {
   /**
    * 执行搜索，找到所有匹配位置
    */
-  private performSearch() {
+  private async performSearch() {
     // 检查当前模式
     const previewPane = document.getElementById("markdown-viewer");
     const isPreviewMode = previewPane && !previewPane.classList.contains("hidden") && !previewPane.hasAttribute("hidden");
 
     if (isPreviewMode) {
-      this.performSearchInPreview();
+      await this.performSearchInPreview();
     } else {
-      this.performSearchInEditor();
+      await this.performSearchInEditor();
     }
   }
 
   /**
-   * 在编辑器中搜索
+   * 在编辑器中搜索 - 使用 Rust 后端
    */
-  private performSearchInEditor() {
+  private async performSearchInEditor() {
     const editor = document.getElementById("markdown-editor") as HTMLTextAreaElement;
     if (!editor) {
       console.error("[FindDialog] 找不到编辑器元素");
@@ -329,79 +352,59 @@ class FindDialog {
 
     const text = editor.value;
     const searchText = this.state.searchText;
-    const matches: number[] = [];
 
-    let searchIn = text;
-    let searchFor = searchText;
+    try {
+      // 调用 Rust 后端进行搜索
+      const matches = await invoke<number[]>("search_text", {
+        content: text,
+        query: searchText,
+        caseSensitive: this.state.caseSensitive,
+      });
 
-    if (!this.state.caseSensitive) {
-      searchIn = text.toLowerCase();
-      searchFor = searchText.toLowerCase();
+      this.state.matches = matches;
+      console.log("[FindDialog] performSearchInEditor 结果", {
+        searchText,
+        caseSensitive: this.state.caseSensitive,
+        matchCount: matches.length,
+        textLength: text.length
+      });
+    } catch (error) {
+      console.error("[FindDialog] Rust 搜索失败", error);
+      this.state.matches = [];
     }
-
-    let index = 0;
-    while ((index = searchIn.indexOf(searchFor, index)) !== -1) {
-      matches.push(index);
-      index += searchFor.length;
-    }
-
-    this.state.matches = matches;
-    console.log("[FindDialog] performSearchInEditor 结果", {
-      searchText,
-      caseSensitive: this.state.caseSensitive,
-      matchCount: matches.length,
-      textLength: text.length
-    });
   }
 
   /**
-   * 在预览中搜索（计算文本节点中的匹配数）
+   * 在预览中搜索 - 使用 Rust 后端搜索源文本
    */
-  private performSearchInPreview() {
-    const previewPane = document.getElementById("markdown-viewer");
-    if (!previewPane) {
-      console.error("[FindDialog] 找不到预览面板");
+  private async performSearchInPreview() {
+    const editor = document.getElementById("markdown-editor") as HTMLTextAreaElement;
+    if (!editor) {
+      console.error("[FindDialog] 找不到编辑器元素");
       return;
     }
 
+    // 预览模式下也搜索源文本，这样更快
+    const text = editor.value;
     const searchText = this.state.searchText;
-    const caseSensitive = this.state.caseSensitive;
-    const matches: number[] = [];
 
-    // 遍历所有文本节点并计数匹配
-    const walker = document.createTreeWalker(
-      previewPane,
-      NodeFilter.SHOW_TEXT,
-      null
-    );
+    try {
+      const matches = await invoke<number[]>("search_text", {
+        content: text,
+        query: searchText,
+        caseSensitive: this.state.caseSensitive,
+      });
 
-    let node: Text | null;
-    let globalIndex = 0;
-
-    while ((node = walker.nextNode() as Text)) {
-      const text = node.nodeValue || "";
-      let searchIn = text;
-      let searchFor = searchText;
-
-      if (!caseSensitive) {
-        searchIn = text.toLowerCase();
-        searchFor = searchText.toLowerCase();
-      }
-
-      let index = 0;
-      while ((index = searchIn.indexOf(searchFor, index)) !== -1) {
-        matches.push(globalIndex);
-        globalIndex++;
-        index += searchFor.length;
-      }
+      this.state.matches = matches;
+      console.log("[FindDialog] performSearchInPreview 结果", {
+        searchText,
+        caseSensitive: this.state.caseSensitive,
+        matchCount: matches.length
+      });
+    } catch (error) {
+      console.error("[FindDialog] Rust 搜索失败", error);
+      this.state.matches = [];
     }
-
-    this.state.matches = matches;
-    console.log("[FindDialog] performSearchInPreview 结果", {
-      searchText,
-      caseSensitive: this.state.caseSensitive,
-      matchCount: matches.length
-    });
   }
 
   /**
@@ -499,10 +502,30 @@ class FindDialog {
       searchText: this.state.searchText
     });
 
-    // 先清除之前的高亮
-    this.clearPreviewHighlights();
+    // 检查是否需要重建高亮（搜索词变化时）
+    if (!this.highlightCache || this.highlightCache.searchText !== this.state.searchText) {
+      // 清除旧的高亮
+      this.clearPreviewHighlights();
 
-    // 使用 CSS 样式高亮所有匹配项
+      // 添加样式
+      this.ensureHighlightStyles();
+
+      // 创建所有高亮元素并缓存
+      this.createAllHighlights(previewPane);
+    }
+
+    // 更新当前高亮项的样式
+    this.updateCurrentHighlight();
+  }
+
+  /**
+   * 确保高亮样式已添加
+   */
+  private ensureHighlightStyles() {
+    if (document.getElementById("find-dialog-highlight-style")) {
+      return;
+    }
+
     const style = document.createElement("style");
     style.id = "find-dialog-highlight-style";
     style.textContent = `
@@ -517,37 +540,34 @@ class FindDialog {
       }
     `;
     document.head.appendChild(style);
-
-    // 高亮所有文本节点
-    this.highlightTextNodes(previewPane, this.state.currentIndex);
   }
 
   /**
-   * 高亮文本节点
+   * 创建所有高亮元素并缓存引用
    */
-  private highlightTextNodes(container: HTMLElement, currentIndex: number) {
+  private createAllHighlights(container: HTMLElement) {
     const walker = document.createTreeWalker(
       container,
       NodeFilter.SHOW_TEXT,
       null
     );
 
-    let matchIndexCounter = 0;
     const nodesToReplace: { node: Text; parent: Node }[] = [];
-
     let node: Text | null;
+
     while ((node = walker.nextNode() as Text)) {
       if (node.nodeValue) {
         nodesToReplace.push({ node, parent: node.parentNode! });
       }
     }
 
+    const marks: HTMLElement[] = [];
+    const searchText = this.state.searchText;
+    const caseSensitive = this.state.caseSensitive;
+
     // 处理每个文本节点
     for (const { node, parent } of nodesToReplace) {
       const text = node.nodeValue || "";
-      const searchText = this.state.searchText;
-      const caseSensitive = this.state.caseSensitive;
-
       const fragment = document.createDocumentFragment();
       let lastIndex = 0;
       let searchIn = text;
@@ -565,22 +585,13 @@ class FindDialog {
           fragment.appendChild(document.createTextNode(text.substring(lastIndex, index)));
         }
 
-        // 创建高亮的 span
+        // 创建高亮的 mark
         const mark = document.createElement("mark");
         mark.textContent = text.substring(index, index + searchText.length);
-        mark.className = matchIndexCounter === currentIndex
-          ? "find-dialog-highlight-current"
-          : "find-dialog-highlight";
-
-        // 如果是当前匹配项，滚动到它
-        if (matchIndexCounter === currentIndex) {
-          setTimeout(() => {
-            mark.scrollIntoView({ behavior: "smooth", block: "center" });
-          }, 50);
-        }
+        mark.className = "find-dialog-highlight";
+        marks.push(mark);
 
         fragment.appendChild(mark);
-        matchIndexCounter++;
         lastIndex = index + searchText.length;
         index = lastIndex;
       }
@@ -595,12 +606,44 @@ class FindDialog {
         parent.replaceChild(fragment, node);
       }
     }
+
+    // 缓存引用
+    this.highlightCache = {
+      marks,
+      searchText: this.state.searchText
+    };
+
+    console.log("[FindDialog] 创建高亮缓存", { markCount: marks.length });
+  }
+
+  /**
+   * 更新当前高亮项的样式（不重建 DOM）
+   */
+  private updateCurrentHighlight() {
+    if (!this.highlightCache) return;
+
+    const { marks } = this.highlightCache;
+    const currentIndex = this.state.currentIndex;
+
+    // 更新所有 mark 的样式
+    for (let i = 0; i < marks.length; i++) {
+      if (i === currentIndex) {
+        marks[i].className = "find-dialog-highlight-current";
+        // 滚动到当前项
+        marks[i].scrollIntoView({ behavior: "smooth", block: "center" });
+      } else {
+        marks[i].className = "find-dialog-highlight";
+      }
+    }
   }
 
   /**
    * 清除预览模式的高亮
    */
   private clearPreviewHighlights() {
+    // 清除缓存
+    this.highlightCache = null;
+
     // 移除样式
     const style = document.getElementById("find-dialog-highlight-style");
     if (style) {

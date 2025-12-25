@@ -17,7 +17,7 @@ export function isTextFile(fileName: string) {
     // 通用文本文件
     'txt', 'log', 'readme', 'changelog', 'license',
     // 配置文件
-    'json', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'config',
+    'json', 'jsonl', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'config',
     'env', 'gitignore', 'dockerignore', 'editorconfig', 'prettierrc', 'eslintrc',
     // 代码文件
     'js', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'html', 'htm', 'css', 'scss', 'sass', 'less',
