@@ -15,6 +15,7 @@ export interface DomRefs {
   currentFileLabel: HTMLElement | null;
   explorerTree: HTMLElement;
   markdownPane: HTMLElement;
+  bilingualPane: HTMLElement;
   svgPane: HTMLElement;
   emptyState: HTMLElement;
   svgContainer: HTMLElement;
@@ -56,6 +57,7 @@ export function resolveDomRefs(doc = document): DomRefs {
     currentFileLabel: doc.getElementById("current-file-label"),
     explorerTree: doc.getElementById("explorer-tree"),
     markdownPane: doc.getElementById("markdown-viewer"),
+    bilingualPane: doc.getElementById("bilingual-pane"),
     svgPane: doc.getElementById("svg-viewer"),
     emptyState: doc.getElementById("empty-state"),
     svgContainer: doc.querySelector("#svg-viewer .svg-container"),

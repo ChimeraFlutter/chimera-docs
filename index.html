@@ -148,6 +148,13 @@
                   >
                     编辑模式
                   </button>
+                  <button
+                    class="mode-btn"
+                    data-markdown-mode="bilingual"
+                    aria-pressed="false"
+                  >
+                    双语模式
+                  </button>
                 </div>
                 <button id="save-file-btn" class="viewer-action" type="button" title="保存 (Ctrl+S)">
                   保存
@@ -171,6 +178,7 @@
                 ></textarea>
               </div>
               <div id="markdown-viewer" class="viewer-pane hidden" aria-live="polite"></div>
+              <div id="bilingual-pane" class="viewer-pane hidden" aria-live="polite"></div>
               <div id="svg-viewer" class="viewer-pane hidden">
                 <div class="svg-container">
                   <div class="svg-canvas"></div>

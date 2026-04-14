@@ -12,6 +12,7 @@ import type { Notification } from "./notification";
 import { isMarkdown, isMermaid, isSvg, isTextFile } from "../core/utils/fileType";
 import { isRelativeLink, resolveRelativePath } from "../core/utils/path";
 import { FileViewerContextMenu, type FileViewerContextMenuDeps } from "./fileViewerContextMenu";
+import { writeClipboardText } from "../core/services/clipboard";
 import Prism from "prismjs";
 import "prismjs/themes/prism-okaidia.css";
 import "prismjs/plugins/toolbar/prism-toolbar.css";
@@ -64,9 +65,14 @@ export class FileViewer {
   private lastMermaidFromCache = false;
   private mermaidPreviewStale = false;
   private contextMenu: FileViewerContextMenu | null = null;
+  private lastMousePosition: { x: number; y: number } | null = null;
+  private selectionLevel: 'word' | 'line' | 'function' | 'class' | 'file' = 'word';
+  private lastSelectionTime = 0;
+  private translating = false;
 
   constructor(
     private markdownPane: HTMLElement,
+    private bilingualPane: HTMLElement,
     private svgPane: HTMLElement,
     private emptyPane: HTMLElement,
     private svgViewport: SvgViewport,
@@ -88,7 +94,7 @@ export class FileViewer {
     this.deps.modeButtons.forEach((button) => {
       button.addEventListener("click", () => {
         const mode = button.dataset.markdownMode;
-        if (mode === "preview" || mode === "edit") {
+        if (mode === "preview" || mode === "edit" || mode === "bilingual") {
           this.setMarkdownMode(mode);
         }
       });
@@ -108,6 +114,16 @@ export class FileViewer {
     // 为 markdownPane 添加右键菜单事件监听（用于预览/只读模式）
     this.markdownPane.addEventListener("contextmenu", (event) => {
       this.handleMarkdownPaneContextMenu(event);
+    });
+
+    // 跟踪鼠标在编辑器上的位置
+    this.deps.editor.addEventListener("mousemove", (event) => {
+      this.lastMousePosition = { x: event.clientX, y: event.clientY };
+    });
+
+    // 跟踪鼠标在预览面板上的位置
+    this.markdownPane.addEventListener("mousemove", (event) => {
+      this.lastMousePosition = { x: event.clientX, y: event.clientY };
     });
 
     this.applyMarkdownLayout();
@@ -339,6 +355,506 @@ export class FileViewer {
     return lineNumber;
   }
 
+  /**
+   * 选中鼠标下方的单词
+   */
+  selectWordAtMouse(): boolean {
+    if (!this.lastMousePosition) {
+      return false;
+    }
+
+    // 检查是否超过5秒，重置选择级别
+    const now = Date.now();
+    if (now - this.lastSelectionTime > 5000) {
+      this.selectionLevel = 'word';
+    }
+    this.lastSelectionTime = now;
+
+    // 检查是否在编辑模式
+    const isEditing = this.markdownMode === "edit" &&
+      (this.currentState?.mode === "markdown" || this.currentState?.mode === "mermaid" || this.currentState?.mode === "text");
+
+    let success = false;
+    if (isEditing) {
+      // 编辑模式：在 textarea 中选择
+      success = this.selectInTextarea();
+    } else {
+      // 预览模式：在预览内容中选择
+      success = this.selectInPreview();
+    }
+
+    // 如果成功，升级选择级别
+    if (success) {
+      this.upgradeSelectionLevel();
+    }
+
+    return success;
+  }
+
+  private upgradeSelectionLevel() {
+    const levels: Array<'word' | 'line' | 'function' | 'class' | 'file'> = ['word', 'line', 'function', 'class', 'file'];
+    const currentIndex = levels.indexOf(this.selectionLevel);
+    if (currentIndex < levels.length - 1) {
+      this.selectionLevel = levels[currentIndex + 1];
+    }
+  }
+
+  private selectInTextarea(): boolean {
+    if (!this.lastMousePosition) {
+      return false;
+    }
+
+    const textarea = this.deps.editor;
+    const text = textarea.value;
+
+    // 获取当前光标位置或鼠标位置
+    let charIndex = -1;
+    const rect = textarea.getBoundingClientRect();
+
+    if (
+      this.lastMousePosition.x >= rect.left &&
+      this.lastMousePosition.x <= rect.right &&
+      this.lastMousePosition.y >= rect.top &&
+      this.lastMousePosition.y <= rect.bottom
+    ) {
+      // @ts-ignore
+      if (document.caretPositionFromPoint) {
+        // @ts-ignore
+        const position = document.caretPositionFromPoint(
+          this.lastMousePosition.x,
+          this.lastMousePosition.y
+        );
+        if (position && position.offsetNode === textarea) {
+          charIndex = position.offset;
+        }
+      } else if (document.caretRangeFromPoint) {
+        const range = document.caretRangeFromPoint(
+          this.lastMousePosition.x,
+          this.lastMousePosition.y
+        );
+        if (range && range.startContainer === textarea) {
+          charIndex = range.startOffset;
+        }
+      }
+
+      if (charIndex === -1) {
+        charIndex = this.estimateCharIndexFromMouse(textarea, this.lastMousePosition);
+      }
+    }
+
+    if (charIndex === -1) {
+      charIndex = textarea.selectionStart;
+    }
+
+    let start = 0;
+    let end = text.length;
+
+    switch (this.selectionLevel) {
+      case 'word':
+        ({ start, end } = this.findWordBounds(text, charIndex));
+        break;
+      case 'line':
+        ({ start, end } = this.findLineBounds(text, charIndex));
+        break;
+      case 'function':
+        ({ start, end } = this.findFunctionBounds(text, charIndex));
+        break;
+      case 'class':
+        ({ start, end } = this.findClassBounds(text, charIndex));
+        break;
+      case 'file':
+        start = 0;
+        end = text.length;
+        break;
+    }
+
+    if (start < end) {
+      const lineNumber = text.substring(0, charIndex).split('\n').length;
+      const filePath = this.currentEntry?.path || '';
+      console.log(`${filePath}:${lineNumber}`);
+      this.statusBar.setInfo(`${filePath}:${lineNumber} [${this.selectionLevel}]`);
+
+      textarea.focus();
+      textarea.setSelectionRange(start, end);
+      return true;
+    }
+
+    return false;
+  }
+
+  private selectInPreview(): boolean {
+    if (!this.lastMousePosition) {
+      return false;
+    }
+
+    const range = document.caretRangeFromPoint(
+      this.lastMousePosition.x,
+      this.lastMousePosition.y
+    );
+
+    if (!range) {
+      return false;
+    }
+
+    const node = range.startContainer;
+    if (node.nodeType !== Node.TEXT_NODE) {
+      return false;
+    }
+
+    const lineNumber = this.getLineNumberFromNode(node);
+    const filePath = this.currentEntry?.path || '';
+    console.log(`${filePath}:${lineNumber}`);
+    this.statusBar.setInfo(`${filePath}:${lineNumber} [${this.selectionLevel}]`);
+
+    const selection = window.getSelection();
+    if (!selection) {
+      return false;
+    }
+
+    let selectionRange: Range | null = null;
+
+    switch (this.selectionLevel) {
+      case 'word':
+        selectionRange = this.findWordRangeInPreview(node, range.startOffset);
+        break;
+      case 'line':
+        selectionRange = this.findLineRangeInPreview(node);
+        break;
+      case 'function':
+      case 'class':
+      case 'file':
+        // 对于预览模式，function/class/file 都选择整个代码块
+        selectionRange = this.findCodeBlockRange();
+        break;
+    }
+
+    if (selectionRange) {
+      selection.removeAllRanges();
+      selection.addRange(selectionRange);
+      return true;
+    }
+
+    return false;
+  }
+
+  private findWordRangeInPreview(node: Node, offset: number): Range | null {
+    const text = node.textContent || '';
+    const wordBoundary = /[\w\u4e00-\u9fa5]/;
+
+    let start = offset;
+    while (start > 0 && wordBoundary.test(text[start - 1])) {
+      start--;
+    }
+
+    let end = offset;
+    while (end < text.length && wordBoundary.test(text[end])) {
+      end++;
+    }
+
+    if (start < end) {
+      const range = document.createRange();
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      return range;
+    }
+
+    return null;
+  }
+
+  private findLineRangeInPreview(node: Node): Range | null {
+    // 找到包含当前节点的行
+    let lineStart = node;
+    let lineEnd = node;
+
+    // 向前找到行首
+    while (lineStart.previousSibling) {
+      const prev = lineStart.previousSibling;
+      if (prev.nodeType === Node.TEXT_NODE && prev.textContent?.includes('\n')) {
+        break;
+      }
+      lineStart = prev;
+    }
+
+    // 向后找到行尾
+    while (lineEnd.nextSibling) {
+      const next = lineEnd.nextSibling;
+      if (next.nodeType === Node.TEXT_NODE && next.textContent?.includes('\n')) {
+        break;
+      }
+      lineEnd = next;
+    }
+
+    const range = document.createRange();
+    range.setStartBefore(lineStart);
+    range.setEndAfter(lineEnd);
+    return range;
+  }
+
+  private findCodeBlockRange(): Range | null {
+    // 选择整个代码块
+    const codeBlock = this.markdownPane.querySelector('pre code');
+    if (codeBlock) {
+      const range = document.createRange();
+      range.selectNodeContents(codeBlock);
+      return range;
+    }
+    return null;
+  }
+
+  private findWordBounds(text: string, charIndex: number): { start: number; end: number } {
+    const wordBoundary = /[\w\u4e00-\u9fa5]/;
+    let start = charIndex;
+    while (start > 0 && wordBoundary.test(text[start - 1])) {
+      start--;
+    }
+    let end = charIndex;
+    while (end < text.length && wordBoundary.test(text[end])) {
+      end++;
+    }
+    return { start, end };
+  }
+
+  private findLineBounds(text: string, charIndex: number): { start: number; end: number } {
+    let start = charIndex;
+    while (start > 0 && text[start - 1] !== '\n') {
+      start--;
+    }
+    let end = charIndex;
+    while (end < text.length && text[end] !== '\n') {
+      end++;
+    }
+    return { start, end };
+  }
+
+  private findFunctionBounds(text: string, charIndex: number): { start: number; end: number } {
+    const lines = text.split('\n');
+    const currentLine = text.substring(0, charIndex).split('\n').length - 1;
+
+    // 查找函数定义的正则（支持多种语言）
+    const functionPatterns = [
+      /^\s*(function|def|fn|func|fun|void|int|String|bool|double|float|async|static|public|private|protected)\s+\w+\s*\(/,
+      /^\s*\w+\s+\w+\s*\([^)]*\)\s*\{/, // Java/C++ style
+      /^\s*\w+\s*:\s*\([^)]*\)\s*=>/, // Arrow function
+    ];
+
+    let functionStart = -1;
+    let functionEnd = -1;
+
+    // 向上查找函数开始
+    for (let i = currentLine; i >= 0; i--) {
+      if (functionPatterns.some(pattern => pattern.test(lines[i]))) {
+        functionStart = i;
+        break;
+      }
+    }
+
+    if (functionStart === -1) {
+      return { start: 0, end: text.length };
+    }
+
+    // 向下查找函数结束（通过括号匹配）
+    let braceCount = 0;
+    let foundStart = false;
+    for (let i = functionStart; i < lines.length; i++) {
+      const line = lines[i];
+      for (const char of line) {
+        if (char === '{') {
+          braceCount++;
+          foundStart = true;
+        } else if (char === '}') {
+          braceCount--;
+          if (foundStart && braceCount === 0) {
+            functionEnd = i;
+            break;
+          }
+        }
+      }
+      if (functionEnd !== -1) break;
+    }
+
+    if (functionEnd === -1) {
+      functionEnd = lines.length - 1;
+    }
+
+    const start = lines.slice(0, functionStart).join('\n').length + (functionStart > 0 ? 1 : 0);
+    const end = lines.slice(0, functionEnd + 1).join('\n').length;
+
+    return { start, end };
+  }
+
+  private findClassBounds(text: string, charIndex: number): { start: number; end: number } {
+    const lines = text.split('\n');
+    const currentLine = text.substring(0, charIndex).split('\n').length - 1;
+
+    // 查找类定义的正则
+    const classPatterns = [
+      /^\s*(class|interface|struct|enum)\s+\w+/,
+      /^\s*(public|private|protected)?\s*(class|interface|struct|enum)\s+\w+/,
+    ];
+
+    let classStart = -1;
+    let classEnd = -1;
+
+    // 向上查找类开始
+    for (let i = currentLine; i >= 0; i--) {
+      if (classPatterns.some(pattern => pattern.test(lines[i]))) {
+        classStart = i;
+        break;
+      }
+    }
+
+    if (classStart === -1) {
+      return { start: 0, end: text.length };
+    }
+
+    // 向下查找类结束
+    let braceCount = 0;
+    let foundStart = false;
+    for (let i = classStart; i < lines.length; i++) {
+      const line = lines[i];
+      for (const char of line) {
+        if (char === '{') {
+          braceCount++;
+          foundStart = true;
+        } else if (char === '}') {
+          braceCount--;
+          if (foundStart && braceCount === 0) {
+            classEnd = i;
+            break;
+          }
+        }
+      }
+      if (classEnd !== -1) break;
+    }
+
+    if (classEnd === -1) {
+      classEnd = lines.length - 1;
+    }
+
+    const start = lines.slice(0, classStart).join('\n').length + (classStart > 0 ? 1 : 0);
+    const end = lines.slice(0, classEnd + 1).join('\n').length;
+
+    return { start, end };
+  }
+
+  copyFilePathAndLine(): boolean {
+    if (!this.currentEntry) {
+      return false;
+    }
+
+    const filePath = this.currentEntry.path;
+    let lineNumber = 1;
+
+    // 检查是否在编辑模式
+    const isEditing = this.markdownMode === "edit" &&
+      (this.currentState?.mode === "markdown" || this.currentState?.mode === "mermaid" || this.currentState?.mode === "text");
+
+    if (isEditing) {
+      // 编辑模式：从 textarea 获取行号
+      const textarea = this.deps.editor;
+      const cursorPos = textarea.selectionStart;
+      const text = textarea.value;
+      lineNumber = text.substring(0, cursorPos).split('\n').length;
+    } else if (this.lastMousePosition) {
+      // 预览模式：从鼠标位置获取行号
+      const range = document.caretRangeFromPoint(
+        this.lastMousePosition.x,
+        this.lastMousePosition.y
+      );
+
+      if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
+        lineNumber = this.getLineNumberFromNode(range.startContainer);
+      }
+    }
+
+    const pathAndLine = `${filePath}:${lineNumber}`;
+
+    writeClipboardText(pathAndLine)
+      .then(() => {
+        this.statusBar.setInfo(`已复制: ${pathAndLine}`);
+        console.log(`已复制到剪贴板: ${pathAndLine}`);
+      })
+      .catch((error) => {
+        console.error('复制失败:', error);
+        this.statusBar.setInfo('复制失败');
+      });
+
+    return true;
+  }
+
+  private getLineNumberFromNode(node: Node): number {
+    // 向上查找包含行号的元素
+    let element = node.parentElement;
+    while (element) {
+      // 检查是否有 line-numbers-rows 类（Prism.js 的行号）
+      const lineNumbersRows = element.querySelector('.line-numbers-rows');
+      if (lineNumbersRows) {
+        // 找到当前节点在哪一行
+        let currentNode: Node | null = node;
+        let lineCount = 1;
+
+        // 向上遍历找到 code 元素
+        while (currentNode && currentNode !== element) {
+          if (currentNode.previousSibling) {
+            currentNode = currentNode.previousSibling;
+            // 计算换行符数量
+            if (currentNode.nodeType === Node.TEXT_NODE) {
+              const text = currentNode.textContent || '';
+              lineCount += (text.match(/\n/g) || []).length;
+            }
+          } else {
+            currentNode = currentNode.parentNode;
+          }
+        }
+
+        return lineCount;
+      }
+      element = element.parentElement;
+    }
+
+    return 1;
+  }
+
+  /**
+   * 根据鼠标位置估算字符索引
+   */
+  private estimateCharIndexFromMouse(
+    textarea: HTMLTextAreaElement,
+    mousePos: { x: number; y: number }
+  ): number {
+    const rect = textarea.getBoundingClientRect();
+    const style = window.getComputedStyle(textarea);
+
+    // 获取字体大小和行高
+    const fontSize = parseFloat(style.fontSize);
+    const lineHeight = parseFloat(style.lineHeight) || fontSize * 1.2;
+
+    // 计算相对位置
+    const relativeX = mousePos.x - rect.left - parseFloat(style.paddingLeft);
+    const relativeY = mousePos.y - rect.top - parseFloat(style.paddingTop) + textarea.scrollTop;
+
+    // 估算行号
+    const lineIndex = Math.floor(relativeY / lineHeight);
+
+    // 估算列号（粗略估计）
+    const charWidth = fontSize * 0.6; // 平均字符宽度
+    const colIndex = Math.floor(relativeX / charWidth);
+
+    // 转换为字符索引
+    const lines = textarea.value.split('\n');
+    let charIndex = 0;
+
+    for (let i = 0; i < lineIndex && i < lines.length; i++) {
+      charIndex += lines[i].length + 1; // +1 for newline
+    }
+
+    if (lineIndex < lines.length) {
+      charIndex += Math.min(colIndex, lines[lineIndex].length);
+    }
+
+    return Math.min(charIndex, textarea.value.length);
+  }
+
   get entry() {
     return this.currentEntry;
   }
@@ -438,9 +954,13 @@ export class FileViewer {
     }
 
     if (this.currentState.mode === "markdown") {
-      this.showMarkdown(this.currentState.content, false);
-      if (this.markdownMode === "edit") {
-        this.syncPreviewScroll();
+      if (mode === "bilingual") {
+        void this.showBilingual(this.currentState.content);
+      } else {
+        this.showMarkdown(this.currentState.content, false);
+        if (this.markdownMode === "edit") {
+          this.syncPreviewScroll();
+        }
       }
     } else if (this.currentState.mode === "mermaid") {
       this.showMermaid(this.currentState.content, false, this.currentState.svgState);
@@ -549,6 +1069,73 @@ export class FileViewer {
       this.syncPreviewScroll();
     }
     this.updateSaveButton();
+  }
+
+  private async showBilingual(content: string) {
+    this.emptyPane.classList.add("hidden");
+    this.svgPane.classList.add("hidden");
+    this.markdownPane.classList.remove("hidden");
+    this.bilingualPane.classList.remove("hidden");
+
+    this.renderMarkdownImmediate(content, false);
+    this.setupMarkdownLinkHandler();
+
+    this.bilingualPane.innerHTML = '<div class="bilingual-loading">正在翻译...</div>';
+
+    this.statusBar.setZoom("—");
+    this.setViewerToolsVisible(true);
+    this.applyMarkdownLayout();
+    this.updateMarkdownStatus(content);
+    this.updateSaveButton();
+
+    if (this.translating) return;
+
+    try {
+      this.translating = true;
+
+      const { BilingualProcessor } = await import("../core/services/bilingualProcessor");
+      const { MarkdownParser } = await import("../core/services/markdownParser");
+      const { TranslationService } = await import("../core/services/translationService");
+      const { TranslationCache } = await import("../core/services/translationCache");
+
+      const cache = new TranslationCache();
+      await cache.init();
+
+      const service = new TranslationService();
+      await service.ensureServiceRunning();
+
+      const parser = new MarkdownParser();
+      const processor = new BilingualProcessor(parser, cache, service);
+
+      const translated = await processor.process(content);
+
+      this.bilingualPane.innerHTML = "";
+      const tempDiv = document.createElement("div");
+      tempDiv.innerHTML = renderMarkdown(translated);
+      this.bilingualPane.appendChild(tempDiv);
+
+      this.setupBilingualScrollSync();
+    } catch (error) {
+      console.error("Translation failed:", error);
+      this.bilingualPane.innerHTML = '<div class="bilingual-loading">翻译失败，请检查翻译服务是否正常运行</div>';
+    } finally {
+      this.translating = false;
+    }
+  }
+
+  private setupBilingualScrollSync() {
+    const syncScroll = (source: HTMLElement, target: HTMLElement) => {
+      const ratio = source.scrollTop / (source.scrollHeight - source.clientHeight);
+      target.scrollTop = ratio * (target.scrollHeight - target.clientHeight);
+    };
+
+    this.markdownPane.addEventListener("scroll", () => {
+      syncScroll(this.markdownPane, this.bilingualPane);
+    });
+
+    this.bilingualPane.addEventListener("scroll", () => {
+      syncScroll(this.bilingualPane, this.markdownPane);
+    });
   }
 
   private showMermaid(content: string, resetScroll: boolean, initialState?: SvgViewportState) {
@@ -703,7 +1290,12 @@ export class FileViewer {
 
     // 为文本内容创建预渲染的HTML
     const html = this.renderTextAsHtml(content, extension);
-    this.markdownPane.innerHTML = html;
+
+    // Wrap in line-numbered container (no newlines to avoid whitespace issues)
+    this.markdownPane.innerHTML = `<div class="md-line-numbered-container"><div class="md-line-numbers"></div><div class="md-content">${html}</div></div>`;
+
+    // Generate line numbers after content is rendered
+    this.generateMarkdownLineNumbers(content);
 
     // 应用语法高亮
     this.applyTextSyntaxHighlighting();
@@ -793,8 +1385,8 @@ export class FileViewer {
     codeBlocks.forEach((block) => {
       const pre = block.parentElement;
       if (pre) {
-        // 添加行号支持
-        pre.classList.add('line-numbers');
+        // 不添加 line-numbers 类，因为我们使用自定义的行号 gutter
+        // pre.classList.add('line-numbers');
 
         // 添加中文复制按钮文本属性
         pre.setAttribute('data-prismjs-copy', '复制');
@@ -891,7 +1483,14 @@ export class FileViewer {
       cancelAnimationFrame(this.previewFrame);
       this.previewFrame = null;
     }
-    this.markdownPane.innerHTML = renderMarkdown(content);
+
+    const renderedHtml = renderMarkdown(content);
+
+    // Wrap in line-numbered container (no newlines to avoid whitespace issues)
+    this.markdownPane.innerHTML = `<div class="md-line-numbered-container"><div class="md-line-numbers"></div><div class="md-content">${renderedHtml}</div></div>`;
+
+    // Generate line numbers after content is rendered
+    this.generateMarkdownLineNumbers(content);
 
     // Apply syntax highlighting to code blocks
     applySyntaxHighlighting(this.markdownPane);
@@ -902,6 +1501,24 @@ export class FileViewer {
     // 设置当前文件��径到 MermaidRenderer
     this.mermaidRenderer.setCurrentFilePath(this.currentEntry?.path ?? null);
     void this.mermaidRenderer.render(this.markdownPane);
+  }
+
+  private generateMarkdownLineNumbers(markdown: string) {
+    const lines = markdown.split('\n');
+    const lineNumbersDiv = this.markdownPane.querySelector('.md-line-numbers');
+    if (!lineNumbersDiv) return;
+
+    // Create line number elements
+    const fragment = document.createDocumentFragment();
+    for (let i = 0; i < lines.length; i++) {
+      const lineNum = document.createElement('span');
+      lineNum.className = 'md-line-number';
+      lineNum.textContent = String(i + 1);
+      lineNum.setAttribute('data-line', String(i));
+      fragment.appendChild(lineNum);
+    }
+
+    lineNumbersDiv.appendChild(fragment);
   }
 
   private setupMarkdownLinkHandler() {
@@ -1185,9 +1802,12 @@ export class FileViewer {
   }
 
   private applyMarkdownLayout() {
-    const isTextDocument = this.currentState?.mode === "markdown" || this.currentState?.mode === "mermaid";
+    const isTextDocument = this.currentState?.mode === "markdown" || this.currentState?.mode === "mermaid" || this.currentState?.mode === "text";
     const isEditing = this.markdownMode === "edit" && isTextDocument;
+    const isBilingual = this.markdownMode === "bilingual" && isTextDocument;
+
     this.deps.viewerArea.classList.toggle("editing", isEditing);
+    this.deps.viewerArea.classList.toggle("bilingual", isBilingual);
 
     if (isEditing) {
       this.deps.editorPane.classList.remove("hidden");
@@ -1195,11 +1815,20 @@ export class FileViewer {
       this.deps.editorPane.style.display = "";
       this.deps.editorPane.setAttribute("aria-hidden", "false");
       this.markdownPane.classList.remove("hidden");
+      this.bilingualPane.classList.add("hidden");
+    } else if (isBilingual) {
+      this.deps.editorPane.classList.add("hidden");
+      this.deps.editorPane.setAttribute("hidden", "");
+      this.deps.editorPane.style.display = "none";
+      this.deps.editorPane.setAttribute("aria-hidden", "true");
+      this.markdownPane.classList.remove("hidden");
+      this.bilingualPane.classList.remove("hidden");
     } else {
       this.deps.editorPane.classList.add("hidden");
       this.deps.editorPane.setAttribute("hidden", "");
       this.deps.editorPane.style.display = "none";
       this.deps.editorPane.setAttribute("aria-hidden", "true");
+      this.bilingualPane.classList.add("hidden");
     }
   }
 
@@ -1598,8 +2227,8 @@ function applySyntaxHighlighting(container: HTMLElement) {
     console.log(`🔧 Processing code block ${index + 1}: language="${language}"`);
 
     if (pre && !pre.classList.contains('mermaid-source')) {
-      // Add line-numbers class to code element (Prism will move it to pre)
-      block.classList.add('line-numbers');
+      // 不添加 line-numbers 类，因为我们使用自定义的行号 gutter
+      // block.classList.add('line-numbers');
 
       // Add Chinese copy button text attributes to pre element
       pre.setAttribute('data-prismjs-copy', '复制');

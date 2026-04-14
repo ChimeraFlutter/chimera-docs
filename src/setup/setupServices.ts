@@ -58,6 +58,7 @@ export function setupServices(
 
   const fileViewer = new FileViewer(
     dom.markdownPane,
+    dom.bilingualPane,
     dom.svgPane,
     dom.emptyState,
     svgViewport,
