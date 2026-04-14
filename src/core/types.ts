@@ -40,7 +40,7 @@ export interface MermaidPreviewResponse {
 
 export type ExplorerSelectHandler = (entry: FsEntry) => void;
 
-export type MarkdownViewMode = "preview" | "edit";
+export type MarkdownViewMode = "preview" | "edit" | "bilingual";
 
 /**
  * 资源管理器状态

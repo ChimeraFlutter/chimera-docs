@@ -115,5 +115,27 @@ export function setupKeyboardShortcuts(services: Services, notifier: Notificatio
         console.error("无法打开开发者工具:", error);
       }
     }
+
+    // w: 选中鼠标下方的单词
+    if (event.key === "w" || event.key === "W") {
+      // 不使用修饰键
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        const success = services.fileViewer.selectWordAtMouse();
+        if (success) {
+          event.preventDefault();
+        }
+      }
+    }
+
+    // c: 复制文件路径和行号
+    if (event.key === "c" || event.key === "C") {
+      // 不使用修饰键
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        const success = services.fileViewer.copyFilePathAndLine();
+        if (success) {
+          event.preventDefault();
+        }
+      }
+    }
   });
 }
