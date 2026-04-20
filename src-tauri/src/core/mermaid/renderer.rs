@@ -5,6 +5,34 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+/// 查找 Chrome/Chromium 可执行文件路径
+fn find_chrome_path() -> Option<PathBuf> {
+    let chrome_paths = vec![
+        // macOS
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+        // Linux
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/snap/bin/chromium",
+        // Windows
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    ];
+
+    for path_str in chrome_paths {
+        let path = PathBuf::from(path_str);
+        if path.exists() {
+            println!("[Chrome] 找到 Chrome: {:?}", path);
+            return Some(path);
+        }
+    }
+    println!("[Chrome] 未在常见路径中找到 Chrome");
+    None
+}
+
 pub fn render_mermaid_svg_sync(
     path: PathBuf,
     workspace_root: Option<PathBuf>,
@@ -66,15 +94,29 @@ pub fn render_mermaid_svg_sync(
         .arg(&path)
         .arg("-o")
         .arg(&svg_path)
+        .env("PUPPETEER_EXECUTABLE_PATH", find_chrome_path().unwrap_or_else(|| PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")))
         .output()
         .map_err(|err| format!("执行 mmdc 失败：{}", err))?;
 
     if !command_output.status.success() {
+        let stdout = String::from_utf8_lossy(&command_output.stdout).trim().to_string();
         let mut stderr = String::from_utf8_lossy(&command_output.stderr)
             .trim()
             .to_string();
         if stderr.is_empty() {
-            stderr = "未知错误".to_string();
+            if !stdout.is_empty() {
+                stderr = stdout;
+            } else {
+                let exit_code = command_output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".to_string());
+                stderr = format!(
+                    "mmdc 命令执行失败（退出码：{}）。\n\
+                    可能原因：\n\
+                    • mmdc 未正确安装（请运行：npm install -g @mermaid-js/mermaid-cli）\n\
+                    • mmdc 依赖的 Puppeteer/Chromium 未安装\n\
+                    • 系统资源不足",
+                    exit_code
+                );
+            }
         }
         let metadata = MermaidCacheMetadata {
             content_hash,
@@ -210,6 +252,7 @@ pub fn render_mermaid_from_content_sync(
         .arg(&mmd_path)  // 使用缓存的 .mmd 文件
         .arg("-o")
         .arg(&svg_path)
+        .env("PUPPETEER_EXECUTABLE_PATH", find_chrome_path().unwrap_or_else(|| PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")))
         .output()
         .map_err(|err| {
             let error_msg = format!("执行 mmdc 失败：{}", err);
@@ -228,7 +271,20 @@ pub fn render_mermaid_from_content_sync(
         println!("[Mermaid Render] stderr: {}", stderr);
 
         if stderr.is_empty() {
-            stderr = "未知错误".to_string();
+            // 优先使用 stdout 作为错误信息，否则提示 mmdc 可能未正确安装
+            if !stdout.is_empty() {
+                stderr = stdout.clone();
+            } else {
+                let exit_code = command_output.status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".to_string());
+                stderr = format!(
+                    "mmdc 命令执行失败（退出码：{}）。\n\
+                    可能原因：\n\
+                    • mmdc 未正确安装（请运行：npm install -g @mermaid-js/mermaid-cli）\n\
+                    • mmdc 依赖的 Puppeteer/Chromium 未安装\n\
+                    • 系统资源不足",
+                    exit_code
+                );
+            }
         }
         let metadata = MermaidCacheMetadata {
             content_hash,

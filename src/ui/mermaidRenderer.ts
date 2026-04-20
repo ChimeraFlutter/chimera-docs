@@ -191,7 +191,27 @@ export class MermaidRenderer {
       return this.getMmdcInstallHelp();
     }
 
-    if (errorMessage.includes("Node.js 环境��失") || errorMessage.includes("node: No such file or directory")) {
+    if (errorMessage.includes("Could not find Chrome") || errorMessage.includes("puppeteer") && errorMessage.includes("install")) {
+      return `Mermaid 渲染失败：缺少 Chrome 浏览器
+
+mmdc 需要 Chrome/Chromium 来渲染图表，当前系统未找到可用的 Chrome。
+
+💡 解决方案：
+
+1️⃣ 安装 Chrome（推荐）：
+   • 下载 Chrome：https://www.google.com/chrome/
+   • 安装后重启应用
+
+2️⃣ 或者通过 puppeteer 安装无头浏览器：
+   npx puppeteer browsers install chrome-headless
+
+3️⃣ 或者使用已安装的 Chrome 路径：
+   CHROME_PATH=/Applications/Google\ Chrome.app/Contents/MacOS/Google\ Chrome mmdc -i input.mmd -o output.svg
+
+安装 Chrome 后重启应用即可正常渲染。`;
+    }
+
+    if (errorMessage.includes("Node.js 环境缺失") || errorMessage.includes("node: No such file or directory")) {
       return `Node.js 环境缺失
 
 错误详情：${errorMessage}
@@ -321,7 +341,7 @@ export class MermaidRenderer {
     } catch (error) {
       wrapper.classList.remove("mermaid-rendering");
       console.error("Mermaid 渲染失败", error);
-      const errorMessage = (error as Error).message ?? "未知错误";
+      const errorMessage = typeof error === "string" ? error : (error as Error).message ?? "未知错误";
       this.showError(wrapper, this.getRenderErrorHelp(errorMessage, source), () => {
         void this.retryWrapper(wrapper);
       }, source);
@@ -700,7 +720,7 @@ export class MermaidRenderer {
     } catch (error) {
       wrapper.classList.remove("mermaid-rendering");
       console.error("AI修复过程中出错:", error);
-      const errorMsg = (error as Error).message ?? "未知错误";
+      const errorMsg = typeof error === "string" ? error : (error as Error).message ?? "未知错误";
       this.showError(wrapper,
         `AI修复过程出错: ${errorMsg}`,
         () => void this.retryWrapper(wrapper),
